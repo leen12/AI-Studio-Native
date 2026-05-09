@@ -39,9 +39,10 @@ export interface LLMConfig {
   mode: "local" | "cloud";
   pocketpalEndpoint: string;
   pocketpalModel: string;
-  cloudProvider: "gemini" | "openai";
+  cloudProvider: "groq" | "openai" | "custom";
   cloudApiKey: string;
   cloudModel: string;
+  cloudEndpoint: string;
   systemPrompt: string;
   temperature: number;
   maxTokens: number;
@@ -97,14 +98,30 @@ Keep responses concise and actionable. When generating files, clearly label each
 
 const DEFAULT_LLM_CONFIG: LLMConfig = {
   mode: "local",
-  pocketpalEndpoint: "http://localhost:3000/api/v1/chat",
+  pocketpalEndpoint: "http://localhost:3000/v1/chat/completions",
   pocketpalModel: "qwen3.5-9B-Genesis.Q4_K_M",
-  cloudProvider: "gemini",
+  cloudProvider: "groq",
   cloudApiKey: "",
-  cloudModel: "gemini-pro",
+  cloudModel: "llama-3.3-70b-versatile",
+  cloudEndpoint: "https://api.groq.com/openai/v1/chat/completions",
   systemPrompt: DEFAULT_SYSTEM_PROMPT,
   temperature: 0.7,
   maxTokens: 2048,
+};
+
+const CLOUD_PRESETS: Record<string, { endpoint: string; model: string }> = {
+  groq: {
+    endpoint: "https://api.groq.com/openai/v1/chat/completions",
+    model: "llama-3.3-70b-versatile",
+  },
+  openai: {
+    endpoint: "https://api.openai.com/v1/chat/completions",
+    model: "gpt-4o-mini",
+  },
+  custom: {
+    endpoint: "",
+    model: "",
+  },
 };
 
 const TEMPLATES: Record<Project["type"], ProjectFile[]> = {
@@ -263,7 +280,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     try {
       const ctrl = new AbortController();
       const timeout = setTimeout(() => ctrl.abort(), 3000);
-      const res = await fetch("http://localhost:3000/api/v1/models", {
+      const res = await fetch("http://localhost:3000/v1/models", {
         signal: ctrl.signal,
       });
       clearTimeout(timeout);
@@ -400,28 +417,47 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       try {
         let responseText = "";
+        const chatPayload = {
+          model: llmConfig.mode === "local" ? llmConfig.pocketpalModel : llmConfig.cloudModel,
+          messages: [
+            { role: "system", content: llmConfig.systemPrompt },
+            ...contextMsgs.slice(-20).map((m) => ({ role: m.role, content: m.content })),
+          ],
+          temperature: llmConfig.temperature,
+          max_tokens: llmConfig.maxTokens,
+        };
 
         if (llmConfig.mode === "local") {
-          const payload = {
-            model: llmConfig.pocketpalModel,
-            messages: [
-              { role: "system", content: llmConfig.systemPrompt },
-              ...contextMsgs.slice(-20).map((m) => ({ role: m.role, content: m.content })),
-            ],
-            temperature: llmConfig.temperature,
-            max_tokens: llmConfig.maxTokens,
-          };
           const res = await fetch(llmConfig.pocketpalEndpoint, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload),
+            body: JSON.stringify(chatPayload),
           });
-          if (!res.ok) throw new Error(`PocketPal error: ${res.status}`);
+          if (!res.ok) {
+            const errBody = await res.text().catch(() => "");
+            throw new Error(`PocketPal error ${res.status}: ${errBody}`);
+          }
           const data = await res.json();
           responseText = data?.choices?.[0]?.message?.content ?? "No response from local model.";
         } else {
-          responseText =
-            "Cloud LLM not configured. Please add your API key in Settings, or switch to Local mode and ensure PocketPal is running.";
+          if (!llmConfig.cloudApiKey.trim()) {
+            throw new Error("No API key set. Go to Settings → Cloud and enter your API key.");
+          }
+          const endpoint = llmConfig.cloudEndpoint || CLOUD_PRESETS[llmConfig.cloudProvider]?.endpoint;
+          const res = await fetch(endpoint, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${llmConfig.cloudApiKey}`,
+            },
+            body: JSON.stringify(chatPayload),
+          });
+          if (!res.ok) {
+            const errBody = await res.text().catch(() => "");
+            throw new Error(`${llmConfig.cloudProvider} error ${res.status}: ${errBody}`);
+          }
+          const data = await res.json();
+          responseText = data?.choices?.[0]?.message?.content ?? "No response from cloud model.";
         }
 
         const assistantMsg: Message = {
@@ -433,10 +469,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         };
         await saveMessages([...contextMsgs, assistantMsg]);
       } catch (err: unknown) {
+        const isLocal = llmConfig.mode === "local";
+        const errText = err instanceof Error ? err.message : String(err);
+        const hint = isLocal
+          ? "Make sure PocketPal is open on your device with the API server enabled."
+          : "Check your API key in Settings.";
         const errMsg: Message = {
           id: genId(),
           role: "assistant",
-          content: `**Connection Error**\n\nCould not reach ${llmConfig.mode === "local" ? "PocketPal" : "cloud LLM"}.\n\n${llmConfig.mode === "local" ? "Make sure PocketPal is running on your device with the API server enabled on port 3000." : "Check your API key in Settings."}\n\nError: ${err instanceof Error ? err.message : String(err)}`,
+          content: `**Error**\n\n${errText}\n\n${hint}`,
           timestamp: Date.now(),
         };
         await saveMessages([...contextMsgs, errMsg]);
@@ -454,6 +495,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const updateLLMConfig = useCallback(
     async (config: Partial<LLMConfig>) => {
       const next = { ...llmConfig, ...config };
+      // Auto-fill endpoint and model when switching providers
+      if (config.cloudProvider && config.cloudProvider !== llmConfig.cloudProvider) {
+        const preset = CLOUD_PRESETS[config.cloudProvider];
+        if (preset) {
+          next.cloudEndpoint = preset.endpoint;
+          next.cloudModel = preset.model;
+        }
+      }
       setLLMConfig(next);
       await AsyncStorage.setItem("llmConfig", JSON.stringify(next));
     },

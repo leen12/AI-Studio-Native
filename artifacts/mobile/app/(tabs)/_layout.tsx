@@ -1,45 +1,11 @@
-import { BlurView } from "expo-blur";
-import { isLiquidGlassAvailable } from "expo-glass-effect";
 import { Tabs } from "expo-router";
-import { Icon, Label, NativeTabs } from "expo-router/unstable-native-tabs";
-import { SymbolView } from "expo-symbols";
 import { Feather } from "@expo/vector-icons";
 import React from "react";
-import { Platform, StyleSheet, View, useColorScheme } from "react-native";
+import { Platform, StyleSheet } from "react-native";
 import { useColors } from "@/hooks/useColors";
 
-function NativeTabLayout() {
-  return (
-    <NativeTabs>
-      <NativeTabs.Trigger name="index">
-        <Icon sf={{ default: "message.circle", selected: "message.circle.fill" }} />
-        <Label>AI Chat</Label>
-      </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="projects">
-        <Icon sf={{ default: "folder", selected: "folder.fill" }} />
-        <Label>Projects</Label>
-      </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="editor">
-        <Icon sf={{ default: "chevron.left.forwardslash.chevron.right", selected: "chevron.left.forwardslash.chevron.right" }} />
-        <Label>Editor</Label>
-      </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="network">
-        <Icon sf={{ default: "server.rack", selected: "server.rack" }} />
-        <Label>Network</Label>
-      </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="settings">
-        <Icon sf={{ default: "gearshape", selected: "gearshape.fill" }} />
-        <Label>Settings</Label>
-      </NativeTabs.Trigger>
-    </NativeTabs>
-  );
-}
-
-function ClassicTabLayout() {
+export default function TabLayout() {
   const colors = useColors();
-  const colorScheme = useColorScheme();
-  const isDark = colorScheme === "dark";
-  const isIOS = Platform.OS === "ios";
   const isWeb = Platform.OS === "web";
 
   return (
@@ -49,25 +15,17 @@ function ClassicTabLayout() {
         tabBarInactiveTintColor: colors.mutedForeground,
         headerShown: false,
         tabBarStyle: {
-          position: "absolute",
-          backgroundColor: isIOS ? "transparent" : colors.card,
+          backgroundColor: colors.card,
           borderTopWidth: 1,
           borderTopColor: colors.border,
           elevation: 0,
-          height: isWeb ? 84 : 60,
+          height: isWeb ? 84 : 62,
+          paddingBottom: isWeb ? 0 : 8,
+          paddingTop: 4,
         },
-        tabBarBackground: () =>
-          isIOS ? (
-            <BlurView
-              intensity={80}
-              tint="dark"
-              style={StyleSheet.absoluteFill}
-            />
-          ) : null,
         tabBarLabelStyle: {
           fontSize: 10,
-          fontFamily: "Inter_500Medium",
-          marginBottom: isWeb ? 0 : 4,
+          marginTop: 2,
         },
       }}
     >
@@ -75,69 +33,49 @@ function ClassicTabLayout() {
         name="index"
         options={{
           title: "AI Chat",
-          tabBarIcon: ({ color }) =>
-            isIOS ? (
-              <SymbolView name="message.circle" tintColor={color} size={22} />
-            ) : (
-              <Feather name="message-circle" size={20} color={color} />
-            ),
+          tabBarIcon: ({ color, size }) => (
+            <Feather name="message-circle" size={size} color={color} />
+          ),
         }}
       />
       <Tabs.Screen
         name="projects"
         options={{
           title: "Projects",
-          tabBarIcon: ({ color }) =>
-            isIOS ? (
-              <SymbolView name="folder" tintColor={color} size={22} />
-            ) : (
-              <Feather name="folder" size={20} color={color} />
-            ),
+          tabBarIcon: ({ color, size }) => (
+            <Feather name="folder" size={size} color={color} />
+          ),
         }}
       />
       <Tabs.Screen
         name="editor"
         options={{
           title: "Editor",
-          tabBarIcon: ({ color }) =>
-            isIOS ? (
-              <SymbolView name="chevron.left.forwardslash.chevron.right" tintColor={color} size={22} />
-            ) : (
-              <Feather name="code" size={20} color={color} />
-            ),
+          tabBarIcon: ({ color, size }) => (
+            <Feather name="code" size={size} color={color} />
+          ),
         }}
       />
       <Tabs.Screen
         name="network"
         options={{
           title: "Network",
-          tabBarIcon: ({ color }) =>
-            isIOS ? (
-              <SymbolView name="server.rack" tintColor={color} size={22} />
-            ) : (
-              <Feather name="server" size={20} color={color} />
-            ),
+          tabBarIcon: ({ color, size }) => (
+            <Feather name="server" size={size} color={color} />
+          ),
         }}
       />
       <Tabs.Screen
         name="settings"
         options={{
           title: "Settings",
-          tabBarIcon: ({ color }) =>
-            isIOS ? (
-              <SymbolView name="gearshape" tintColor={color} size={22} />
-            ) : (
-              <Feather name="settings" size={20} color={color} />
-            ),
+          tabBarIcon: ({ color, size }) => (
+            <Feather name="settings" size={size} color={color} />
+          ),
         }}
       />
     </Tabs>
   );
 }
 
-export default function TabLayout() {
-  if (isLiquidGlassAvailable()) {
-    return <NativeTabLayout />;
-  }
-  return <ClassicTabLayout />;
-}
+const styles = StyleSheet.create({});
