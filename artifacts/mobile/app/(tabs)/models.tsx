@@ -3,7 +3,6 @@ import {
   Alert,
   FlatList,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -12,7 +11,12 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useColors } from "@/hooks/useColors";
-import { useModel, AVAILABLE_MODELS, type ModelInfo, type DownloadedModel } from "@/context/ModelContext";
+import {
+  useModel,
+  AVAILABLE_MODELS,
+  type ModelInfo,
+  type DownloadedModel,
+} from "@/context/ModelContext";
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
@@ -23,7 +27,12 @@ function formatBytes(bytes: number): string {
 function ProgressBar({ progress, color }: { progress: number; color: string }) {
   return (
     <View style={styles.progressTrack}>
-      <View style={[styles.progressFill, { width: `${Math.min(progress * 100, 100)}%`, backgroundColor: color }]} />
+      <View
+        style={[
+          styles.progressFill,
+          { width: `${Math.min(progress * 100, 100)}%`, backgroundColor: color },
+        ]}
+      />
     </View>
   );
 }
@@ -36,15 +45,17 @@ export default function ModelsScreen() {
     downloadedModels,
     loadedModel,
     downloadState,
+    importState,
     isLoading,
     isExpoGo,
     downloadModel,
     cancelDownload,
+    importFromDevice,
     deleteModel,
     loadModel,
     unloadModel,
   } = useModel();
-  const [tab, setTab] = useState<"available" | "downloaded">("available");
+  const [tab, setTab] = useState<"available" | "downloaded">("downloaded");
 
   function isDownloaded(model: ModelInfo): DownloadedModel | undefined {
     return downloadedModels.find((d) => d.id === model.id);
@@ -54,11 +65,23 @@ export default function ModelsScreen() {
     return downloadState?.modelId === model.id && downloadState.status === "downloading";
   }
 
+  async function handleImport() {
+    if (isExpoGo) {
+      Alert.alert(
+        "Custom Build Required",
+        "Model loading uses llama.cpp which requires a compiled APK.\n\nBuild with:\n  eas build --platform android --profile preview",
+        [{ text: "OK" }]
+      );
+      return;
+    }
+    await importFromDevice();
+  }
+
   async function handleDownload(model: ModelInfo) {
     if (isExpoGo) {
       Alert.alert(
         "Custom Build Required",
-        "Model loading uses llama.cpp which requires a compiled APK — it cannot run in Expo Go.\n\nBuild your APK with:\n  eas build --platform android --profile preview\n\nOr use Cloud LLM in the meantime (Settings tab).",
+        "Model inference requires a compiled APK — it cannot run in Expo Go.\n\nBuild your APK with:\n  eas build --platform android --profile preview",
         [{ text: "OK" }]
       );
       return;
@@ -89,7 +112,7 @@ export default function ModelsScreen() {
     }
     Alert.alert(
       `Load ${model.name}`,
-      `This will load the model into memory (~${model.sizeGB.toFixed(1)} GB). Your device needs enough free RAM.`,
+      `Load this model into memory (~${model.sizeGB.toFixed(1)} GB RAM needed)?`,
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -109,10 +132,15 @@ export default function ModelsScreen() {
   }
 
   async function handleDelete(model: DownloadedModel) {
-    Alert.alert("Delete Model", `Delete ${model.name}? This will free ${model.sizeGB.toFixed(1)} GB of storage.`, [
+    const label = model.source === "device" ? "Remove from WorkshopAI" : "Delete model file";
+    const detail =
+      model.source === "device"
+        ? `Remove "${model.name}" from WorkshopAI? The original file on your device won't be deleted.`
+        : `Delete ${model.name}? This frees ${model.sizeGB.toFixed(1)} GB of storage.`;
+    Alert.alert(label, detail, [
       { text: "Cancel", style: "cancel" },
       {
-        text: "Delete",
+        text: model.source === "device" ? "Remove" : "Delete",
         style: "destructive",
         onPress: async () => {
           await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
@@ -122,6 +150,41 @@ export default function ModelsScreen() {
     ]);
   }
 
+  function ImportBanner() {
+    if (!importState) return null;
+
+    if (importState.status === "error") {
+      return (
+        <View style={[styles.importBanner, { backgroundColor: colors.destructive + "15", borderColor: colors.destructive + "40" }]}>
+          <Feather name="alert-circle" size={15} color={colors.destructive} />
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.importBannerTitle, { color: colors.destructive }]}>Import failed</Text>
+            <Text style={[styles.importBannerText, { color: colors.mutedForeground }]}>{importState.error}</Text>
+          </View>
+          <Pressable onPress={() => {}} hitSlop={10}>
+            <Feather name="x" size={16} color={colors.mutedForeground} />
+          </Pressable>
+        </View>
+      );
+    }
+
+    return (
+      <View style={[styles.importBanner, { backgroundColor: colors.primary + "15", borderColor: colors.primary + "30" }]}>
+        <Feather name="loader" size={15} color={colors.primary} />
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.importBannerTitle, { color: colors.primary }]}>
+            {importState.status === "picking" ? "Opening file picker…" : `Copying ${importState.filename ?? "model"}…`}
+          </Text>
+          <Text style={[styles.importBannerText, { color: colors.mutedForeground }]}>
+            {importState.status === "copying"
+              ? "Copying to app storage so it can be loaded. This may take a moment for large files."
+              : "Navigate to your GGUF file — try Downloads or the PocketPal folder."}
+          </Text>
+        </View>
+      </View>
+    );
+  }
+
   function ModelCard({ model }: { model: ModelInfo }) {
     const downloaded = isDownloaded(model);
     const downloading = isDownloading(model);
@@ -129,7 +192,12 @@ export default function ModelsScreen() {
     const hasError = downloadState?.modelId === model.id && downloadState.status === "error";
 
     return (
-      <View style={[styles.card, { backgroundColor: colors.card, borderColor: loaded ? colors.primary : colors.border }]}>
+      <View
+        style={[
+          styles.card,
+          { backgroundColor: colors.card, borderColor: loaded ? colors.primary : colors.border },
+        ]}
+      >
         {model.recommended && (
           <View style={[styles.badge, { backgroundColor: colors.primary }]}>
             <Feather name="star" size={9} color={colors.primaryForeground} />
@@ -167,7 +235,10 @@ export default function ModelsScreen() {
                 {formatBytes(downloadState.bytesDownloaded)} / {formatBytes(downloadState.totalBytes)}
               </Text>
             </View>
-            <Pressable onPress={cancelDownload} style={[styles.cancelBtn, { borderColor: colors.destructive }]}>
+            <Pressable
+              onPress={cancelDownload}
+              style={[styles.cancelBtn, { borderColor: colors.destructive }]}
+            >
               <Feather name="x" size={12} color={colors.destructive} />
               <Text style={[styles.cancelText, { color: colors.destructive }]}>Cancel</Text>
             </Pressable>
@@ -203,22 +274,19 @@ export default function ModelsScreen() {
                   },
                 ]}
               >
-                {isLoading && loadedModel === null ? (
-                  <Text style={[styles.actionBtnText, { color: colors.mutedForeground }]}>Loading...</Text>
-                ) : (
-                  <>
-                    <Feather
-                      name={loaded ? "power" : "play"}
-                      size={13}
-                      color={loaded ? colors.mutedForeground : colors.primaryForeground}
-                    />
-                    <Text
-                      style={[styles.actionBtnText, { color: loaded ? colors.mutedForeground : colors.primaryForeground }]}
-                    >
-                      {loaded ? "Unload" : "Load Model"}
-                    </Text>
-                  </>
-                )}
+                <Feather
+                  name={loaded ? "power" : "play"}
+                  size={13}
+                  color={loaded ? colors.mutedForeground : colors.primaryForeground}
+                />
+                <Text
+                  style={[
+                    styles.actionBtnText,
+                    { color: loaded ? colors.mutedForeground : colors.primaryForeground },
+                  ]}
+                >
+                  {isLoading && !loaded ? "Loading…" : loaded ? "Unload" : "Load Model"}
+                </Text>
               </Pressable>
               <Pressable
                 onPress={() => handleDelete(downloaded)}
@@ -243,63 +311,190 @@ export default function ModelsScreen() {
     );
   }
 
-  return (
-    <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <View style={[styles.header, { paddingTop: insets.top + 12, borderBottomColor: colors.border }]}>
-        <Text style={[styles.headerTitle, { color: colors.foreground }]}>AI Models</Text>
-        {loadedModel && (
-          <View style={[styles.activeChip, { backgroundColor: colors.success + "20", borderColor: colors.success + "40" }]}>
-            <View style={[styles.activeDot, { backgroundColor: colors.success }]} />
-            <Text style={[styles.activeText, { color: colors.success }]}>{loadedModel.name} active</Text>
+  function DeviceModelCard({ model }: { model: DownloadedModel }) {
+    const loaded = loadedModel?.id === model.id;
+
+    return (
+      <View
+        style={[
+          styles.card,
+          { backgroundColor: colors.card, borderColor: loaded ? colors.primary : colors.border },
+        ]}
+      >
+        <View style={[styles.sourceBadge, { backgroundColor: colors.cyan + "20", borderColor: colors.cyan + "40" }]}>
+          <Feather name="smartphone" size={9} color={colors.cyan} />
+          <Text style={[styles.badgeText, { color: colors.cyan }]}>Imported from device</Text>
+        </View>
+
+        <View style={styles.cardHeader}>
+          <View style={styles.cardInfo}>
+            <View style={styles.cardTitleRow}>
+              <Text style={[styles.cardName, { color: colors.foreground }]} numberOfLines={1}>
+                {model.name}
+              </Text>
+              <View style={[styles.pill, { backgroundColor: colors.secondary }]}>
+                <Text style={[styles.pillText, { color: colors.mutedForeground }]}>{model.quantization}</Text>
+              </View>
+            </View>
+            <Text style={[styles.cardFilename, { color: colors.mutedForeground }]} numberOfLines={1}>
+              {model.filename}
+            </Text>
+            <View style={styles.metaRow}>
+              <Text style={[styles.meta, { color: colors.mutedForeground }]}>
+                {model.sizeGB > 0 ? `${model.sizeGB.toFixed(1)} GB` : "Size unknown"}
+              </Text>
+              <Text style={[styles.metaDot, { color: colors.border }]}>•</Text>
+              <Text style={[styles.meta, { color: colors.mutedForeground }]}>{model.family}</Text>
+            </View>
+          </View>
+        </View>
+
+        {loaded && (
+          <View style={[styles.loadedBadge, { backgroundColor: colors.success + "20", borderColor: colors.success + "40" }]}>
+            <View style={[styles.loadedDot, { backgroundColor: colors.success }]} />
+            <Text style={[styles.loadedText, { color: colors.success }]}>Loaded in memory</Text>
           </View>
         )}
+
+        <View style={styles.actionRow}>
+          <Pressable
+            onPress={() => handleLoad(model)}
+            disabled={isLoading}
+            style={[
+              styles.actionBtn,
+              {
+                backgroundColor: loaded ? colors.secondary : colors.primary,
+                borderColor: loaded ? colors.border : colors.primary,
+                flex: 1,
+              },
+            ]}
+          >
+            <Feather
+              name={loaded ? "power" : "play"}
+              size={13}
+              color={loaded ? colors.mutedForeground : colors.primaryForeground}
+            />
+            <Text
+              style={[
+                styles.actionBtnText,
+                { color: loaded ? colors.mutedForeground : colors.primaryForeground },
+              ]}
+            >
+              {isLoading && !loaded ? "Loading…" : loaded ? "Unload" : "Load Model"}
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => handleDelete(model)}
+            style={[styles.deleteBtn, { backgroundColor: colors.secondary, borderColor: colors.border }]}
+          >
+            <Feather name="trash-2" size={14} color={colors.destructive} />
+          </Pressable>
+        </View>
       </View>
+    );
+  }
+
+  const deviceModels = downloadedModels.filter((m) => m.source === "device");
+  const downloadedFromHub = downloadedModels.filter((m) => m.source !== "device");
+
+  return (
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
+      {/* Header */}
+      <View style={[styles.header, { paddingTop: insets.top + 12, borderBottomColor: colors.border }]}>
+        <View>
+          <Text style={[styles.headerTitle, { color: colors.foreground }]}>AI Models</Text>
+          {loadedModel && (
+            <View style={styles.activeRow}>
+              <View style={[styles.activeDot, { backgroundColor: colors.success }]} />
+              <Text style={[styles.activeText, { color: colors.success }]}>{loadedModel.name} active</Text>
+            </View>
+          )}
+        </View>
+        {/* Import from device button */}
+        <Pressable
+          onPress={handleImport}
+          disabled={importState?.status === "copying"}
+          style={[
+            styles.importBtn,
+            {
+              backgroundColor: colors.primary + "15",
+              borderColor: colors.primary + "50",
+              opacity: importState?.status === "copying" ? 0.5 : 1,
+            },
+          ]}
+        >
+          <Feather name="smartphone" size={14} color={colors.primary} />
+          <Text style={[styles.importBtnText, { color: colors.primary }]}>Import from Device</Text>
+        </Pressable>
+      </View>
+
+      {/* Import state banner */}
+      {importState && (
+        <View style={{ paddingHorizontal: 14, paddingTop: 12 }}>
+          <ImportBanner />
+        </View>
+      )}
 
       {isExpoGo && (
         <View style={[styles.expoBanner, { backgroundColor: colors.warning + "15", borderColor: colors.warning + "30" }]}>
           <Feather name="alert-triangle" size={14} color={colors.warning} />
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.expoBannerTitle, { color: colors.warning }]}>Expo Go limitation</Text>
-            <Text style={[styles.expoBannerText, { color: colors.mutedForeground }]}>
-              Model inference requires a compiled APK. Use{" "}
-              <Text style={{ fontWeight: "600" }}>eas build --platform android --profile preview</Text>
-              {" "}to build your APK, or use Cloud LLM in Settings.
-            </Text>
-          </View>
+          <Text style={[styles.expoBannerText, { color: colors.mutedForeground }]}>
+            <Text style={{ color: colors.warning, fontWeight: "600" }}>Expo Go: </Text>
+            Model inference requires a compiled APK.{" "}
+            <Text style={{ fontWeight: "600" }}>eas build --platform android --profile preview</Text>
+          </Text>
         </View>
       )}
 
+      {/* Tabs */}
       <View style={[styles.tabs, { borderBottomColor: colors.border }]}>
-        {(["available", "downloaded"] as const).map((t) => (
+        {(["downloaded", "available"] as const).map((t) => (
           <Pressable
             key={t}
             onPress={() => setTab(t)}
             style={[styles.tabBtn, tab === t && { borderBottomColor: colors.primary, borderBottomWidth: 2 }]}
           >
             <Text style={[styles.tabText, { color: tab === t ? colors.primary : colors.mutedForeground }]}>
-              {t === "available" ? "Available" : `Downloaded (${downloadedModels.length})`}
+              {t === "available" ? "Download New" : `My Models (${downloadedModels.length})`}
             </Text>
           </Pressable>
         ))}
       </View>
 
-      <FlatList
-        data={tab === "available" ? availableModels : downloadedModels}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={{ padding: 14, gap: 12, paddingBottom: insets.bottom + 30 }}
-        renderItem={({ item }) => <ModelCard model={item} />}
-        ListEmptyComponent={
-          tab === "downloaded" ? (
+      {tab === "downloaded" ? (
+        <FlatList
+          data={downloadedModels}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={{ padding: 14, gap: 12, paddingBottom: insets.bottom + 30 }}
+          renderItem={({ item }) =>
+            item.source === "device" ? (
+              <DeviceModelCard model={item} />
+            ) : (
+              <ModelCard model={item} />
+            )
+          }
+          ListEmptyComponent={
             <View style={styles.emptyState}>
-              <Feather name="inbox" size={40} color={colors.mutedForeground} />
-              <Text style={[styles.emptyTitle, { color: colors.foreground }]}>No models downloaded</Text>
+              <Feather name="cpu" size={42} color={colors.mutedForeground} />
+              <Text style={[styles.emptyTitle, { color: colors.foreground }]}>No models yet</Text>
               <Text style={[styles.emptyText, { color: colors.mutedForeground }]}>
-                Switch to the Available tab to download a model to your device.
+                Tap{" "}
+                <Text style={{ color: colors.primary, fontWeight: "600" }}>Import from Device</Text>
+                {" "}above to load your existing PocketPal models, or switch to{" "}
+                <Text style={{ color: colors.primary, fontWeight: "600" }}>Download New</Text>
+                {" "}to get a model from HuggingFace.
               </Text>
             </View>
-          ) : null
-        }
-      />
+          }
+        />
+      ) : (
+        <FlatList
+          data={availableModels}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={{ padding: 14, gap: 12, paddingBottom: insets.bottom + 30 }}
+          renderItem={({ item }) => <ModelCard model={item} />}
+        />
+      )}
     </View>
   );
 }
@@ -307,54 +502,58 @@ export default function ModelsScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1 },
   header: {
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     paddingBottom: 12,
     borderBottomWidth: 1,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: 10,
   },
   headerTitle: { fontSize: 22, fontWeight: "700" },
-  activeChip: {
+  activeRow: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 2 },
+  activeDot: { width: 6, height: 6, borderRadius: 3 },
+  activeText: { fontSize: 11, fontWeight: "500" },
+  importBtn: {
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 20,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: 10,
     borderWidth: 1,
   },
-  activeDot: { width: 6, height: 6, borderRadius: 3 },
-  activeText: { fontSize: 11, fontWeight: "500" },
-  expoBanner: {
+  importBtnText: { fontSize: 12, fontWeight: "600" },
+  importBanner: {
     flexDirection: "row",
     gap: 10,
-    margin: 14,
     padding: 12,
     borderRadius: 10,
     borderWidth: 1,
     alignItems: "flex-start",
   },
-  expoBannerTitle: { fontSize: 13, fontWeight: "600", marginBottom: 3 },
-  expoBannerText: { fontSize: 12, lineHeight: 18 },
+  importBannerTitle: { fontSize: 13, fontWeight: "600", marginBottom: 3 },
+  importBannerText: { fontSize: 12, lineHeight: 17 },
+  expoBanner: {
+    flexDirection: "row",
+    gap: 8,
+    margin: 14,
+    marginBottom: 0,
+    padding: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: "flex-start",
+  },
+  expoBannerText: { flex: 1, fontSize: 12, lineHeight: 17 },
   tabs: {
     flexDirection: "row",
     borderBottomWidth: 1,
     paddingHorizontal: 14,
+    marginTop: 4,
   },
-  tabBtn: {
-    paddingVertical: 12,
-    paddingHorizontal: 4,
-    marginRight: 20,
-  },
+  tabBtn: { paddingVertical: 12, paddingHorizontal: 4, marginRight: 20 },
   tabText: { fontSize: 14, fontWeight: "500" },
-  card: {
-    borderRadius: 14,
-    borderWidth: 1,
-    overflow: "hidden",
-    padding: 14,
-    gap: 12,
-  },
+  card: { borderRadius: 14, borderWidth: 1, overflow: "hidden", padding: 14, gap: 10 },
   badge: {
     flexDirection: "row",
     alignItems: "center",
@@ -364,11 +563,22 @@ const styles = StyleSheet.create({
     borderRadius: 6,
     alignSelf: "flex-start",
   },
+  sourceBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 6,
+    borderWidth: 1,
+    alignSelf: "flex-start",
+  },
   badgeText: { fontSize: 10, fontWeight: "600" },
   cardHeader: { flexDirection: "row", gap: 12 },
-  cardInfo: { flex: 1, gap: 5 },
-  cardTitleRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  cardName: { fontSize: 16, fontWeight: "600" },
+  cardInfo: { flex: 1, gap: 4 },
+  cardTitleRow: { flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" },
+  cardName: { fontSize: 16, fontWeight: "600", flexShrink: 1 },
+  cardFilename: { fontSize: 11, fontFamily: "monospace" },
   pill: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 5 },
   pillText: { fontSize: 10, fontWeight: "500" },
   cardDesc: { fontSize: 13, lineHeight: 18 },
@@ -445,9 +655,10 @@ const styles = StyleSheet.create({
   emptyState: {
     alignItems: "center",
     justifyContent: "center",
-    paddingVertical: 60,
+    paddingVertical: 50,
+    paddingHorizontal: 24,
     gap: 12,
   },
   emptyTitle: { fontSize: 17, fontWeight: "600" },
-  emptyText: { fontSize: 14, textAlign: "center", lineHeight: 20, maxWidth: 260 },
+  emptyText: { fontSize: 14, textAlign: "center", lineHeight: 21 },
 });
