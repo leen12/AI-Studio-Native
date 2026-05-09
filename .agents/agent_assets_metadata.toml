@@ -1,0 +1,8 @@
+uploads = []
+outputs = []
+
+[[generated]]
+id = "vH7Dttr0CwHLSDdz-XXJA"
+uri = "file://artifacts/mobile/assets/images/icon.png"
+type = "image"
+title = "workshop_ai_icon"
