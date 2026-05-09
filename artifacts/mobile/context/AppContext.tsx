@@ -37,8 +37,6 @@ export interface Message {
 
 export interface LLMConfig {
   mode: "local" | "cloud";
-  pocketpalEndpoint: string;
-  pocketpalModel: string;
   cloudProvider: "groq" | "openai" | "custom";
   cloudApiKey: string;
   cloudModel: string;
@@ -67,7 +65,6 @@ interface AppContextType {
   llmConfig: LLMConfig;
   ftpConnections: FTPConnection[];
   isLoading: boolean;
-  pocketpalStatus: "online" | "offline" | "checking";
   setActiveProject: (p: Project | null) => void;
   setActiveFile: (f: ProjectFile | null) => void;
   createProject: (name: string, type: Project["type"]) => Project;
@@ -76,12 +73,18 @@ interface AppContextType {
   createFile: (projectId: string, name: string, language: string) => ProjectFile;
   updateFile: (projectId: string, file: ProjectFile) => void;
   deleteFile: (projectId: string, fileId: string) => void;
-  sendMessage: (text: string) => Promise<void>;
+  sendMessage: (
+    text: string,
+    opts?: {
+      onToken?: (token: string) => void;
+      runInference?: (prompt: string, onToken: (t: string) => void, opts?: any) => Promise<string>;
+      loadedModelName?: string;
+    }
+  ) => Promise<void>;
   clearMessages: () => void;
   updateLLMConfig: (config: Partial<LLMConfig>) => void;
   addFTPConnection: (conn: Omit<FTPConnection, "id">) => void;
   removeFTPConnection: (id: string) => void;
-  checkPocketpalStatus: () => Promise<void>;
 }
 
 const DEFAULT_SYSTEM_PROMPT = `You are WorkshopAI, an elite mobile development assistant. You help users build apps, websites, and APIs on their Android device.
@@ -98,8 +101,6 @@ Keep responses concise and actionable. When generating files, clearly label each
 
 const DEFAULT_LLM_CONFIG: LLMConfig = {
   mode: "local",
-  pocketpalEndpoint: "http://localhost:3000/v1/chat/completions",
-  pocketpalModel: "qwen3.5-9B-Genesis.Q4_K_M",
   cloudProvider: "groq",
   cloudApiKey: "",
   cloudModel: "llama-3.3-70b-versatile",
@@ -118,21 +119,14 @@ const CLOUD_PRESETS: Record<string, { endpoint: string; model: string }> = {
     endpoint: "https://api.openai.com/v1/chat/completions",
     model: "gpt-4o-mini",
   },
-  custom: {
-    endpoint: "",
-    model: "",
-  },
+  custom: { endpoint: "", model: "" },
 };
 
 const TEMPLATES: Record<Project["type"], ProjectFile[]> = {
   web: [
     {
-      id: "1",
-      name: "index.html",
-      path: "/index.html",
-      language: "html",
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
+      id: "1", name: "index.html", path: "/index.html", language: "html",
+      createdAt: Date.now(), updatedAt: Date.now(),
       content: `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -148,34 +142,22 @@ const TEMPLATES: Record<Project["type"], ProjectFile[]> = {
 </html>`,
     },
     {
-      id: "2",
-      name: "style.css",
-      path: "/style.css",
-      language: "css",
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
+      id: "2", name: "style.css", path: "/style.css", language: "css",
+      createdAt: Date.now(), updatedAt: Date.now(),
       content: `* { box-sizing: border-box; margin: 0; padding: 0; }
 body { font-family: system-ui, sans-serif; background: #0d1117; color: #e6edf3; }
 h1 { padding: 2rem; }`,
     },
     {
-      id: "3",
-      name: "app.js",
-      path: "/app.js",
-      language: "javascript",
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
+      id: "3", name: "app.js", path: "/app.js", language: "javascript",
+      createdAt: Date.now(), updatedAt: Date.now(),
       content: `console.log("App loaded!");`,
     },
   ],
   mobile: [
     {
-      id: "1",
-      name: "App.js",
-      path: "/App.js",
-      language: "javascript",
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
+      id: "1", name: "App.js", path: "/App.js", language: "javascript",
+      createdAt: Date.now(), updatedAt: Date.now(),
       content: `import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 
@@ -195,12 +177,8 @@ const styles = StyleSheet.create({
   ],
   api: [
     {
-      id: "1",
-      name: "server.js",
-      path: "/server.js",
-      language: "javascript",
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
+      id: "1", name: "server.js", path: "/server.js", language: "javascript",
+      createdAt: Date.now(), updatedAt: Date.now(),
       content: `const express = require('express');
 const app = express();
 app.use(express.json());
@@ -214,12 +192,8 @@ app.listen(PORT, () => console.log(\`Server running on port \${PORT}\`));`,
   ],
   static: [
     {
-      id: "1",
-      name: "index.html",
-      path: "/index.html",
-      language: "html",
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
+      id: "1", name: "index.html", path: "/index.html", language: "html",
+      createdAt: Date.now(), updatedAt: Date.now(),
       content: `<!DOCTYPE html>
 <html>
 <head><title>Static Site</title></head>
@@ -243,12 +217,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [llmConfig, setLLMConfig] = useState<LLMConfig>(DEFAULT_LLM_CONFIG);
   const [ftpConnections, setFTPConnections] = useState<FTPConnection[]>([]);
   const [isLoading, setIsLoading] = useState(false);
-  const [pocketpalStatus, setPocketpalStatus] = useState<"online" | "offline" | "checking">("checking");
 
-  useEffect(() => {
-    loadData();
-    checkPocketpalStatus();
-  }, []);
+  useEffect(() => { loadData(); }, []);
 
   async function loadData() {
     try {
@@ -275,37 +245,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await AsyncStorage.setItem("messages", JSON.stringify(m.slice(-100)));
   }
 
-  const checkPocketpalStatus = useCallback(async () => {
-    setPocketpalStatus("checking");
-    try {
-      const ctrl = new AbortController();
-      const timeout = setTimeout(() => ctrl.abort(), 3000);
-      const res = await fetch("http://localhost:3000/v1/models", {
-        signal: ctrl.signal,
-      });
-      clearTimeout(timeout);
-      setPocketpalStatus(res.ok ? "online" : "offline");
-    } catch {
-      setPocketpalStatus("offline");
-    }
-  }, []);
-
   const createProject = useCallback(
     (name: string, type: Project["type"]): Project => {
       const now = Date.now();
-      const templateFiles = (TEMPLATES[type] || []).map((f) => ({
-        ...f,
-        id: genId(),
-        createdAt: now,
-        updatedAt: now,
-      }));
       const p: Project = {
-        id: genId(),
-        name,
-        type,
-        createdAt: now,
-        updatedAt: now,
-        files: templateFiles,
+        id: genId(), name, type, createdAt: now, updatedAt: now,
+        files: (TEMPLATES[type] || []).map((f) => ({ ...f, id: genId(), createdAt: now, updatedAt: now })),
       };
       const next = [p, ...projects];
       saveProjects(next);
@@ -327,10 +272,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     (id: string) => {
       const next = projects.filter((x) => x.id !== id);
       saveProjects(next);
-      if (activeProject?.id === id) {
-        setActiveProject(null);
-        setActiveFile(null);
-      }
+      if (activeProject?.id === id) { setActiveProject(null); setActiveFile(null); }
     },
     [projects, activeProject]
   );
@@ -339,29 +281,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     (projectId: string, name: string, language: string): ProjectFile => {
       const ext = name.split(".").pop() ?? "txt";
       const langMap: Record<string, string> = {
-        js: "javascript",
-        ts: "typescript",
-        jsx: "javascript",
-        tsx: "typescript",
-        html: "html",
-        css: "css",
-        py: "python",
-        json: "json",
-        md: "markdown",
+        js: "javascript", ts: "typescript", jsx: "javascript", tsx: "typescript",
+        html: "html", css: "css", py: "python", json: "json", md: "markdown",
       };
       const f: ProjectFile = {
-        id: genId(),
-        name,
-        path: "/" + name,
-        content: "",
-        language: langMap[ext] ?? language,
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
+        id: genId(), name, path: "/" + name, content: "",
+        language: langMap[ext] ?? language, createdAt: Date.now(), updatedAt: Date.now(),
       };
-      const next = projects.map((p) => {
-        if (p.id !== projectId) return p;
-        return { ...p, files: [...p.files, f], updatedAt: Date.now() };
-      });
+      const next = projects.map((p) =>
+        p.id !== projectId ? p : { ...p, files: [...p.files, f], updatedAt: Date.now() }
+      );
       saveProjects(next);
       const updated = next.find((p) => p.id === projectId);
       if (updated && activeProject?.id === projectId) setActiveProject(updated);
@@ -372,14 +301,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const updateFile = useCallback(
     (projectId: string, file: ProjectFile) => {
-      const next = projects.map((p) => {
-        if (p.id !== projectId) return p;
-        return {
-          ...p,
-          updatedAt: Date.now(),
+      const next = projects.map((p) =>
+        p.id !== projectId ? p : {
+          ...p, updatedAt: Date.now(),
           files: p.files.map((f) => (f.id === file.id ? { ...file, updatedAt: Date.now() } : f)),
-        };
-      });
+        }
+      );
       saveProjects(next);
       const updated = next.find((p) => p.id === projectId);
       if (updated && activeProject?.id === projectId) setActiveProject(updated);
@@ -390,10 +317,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const deleteFile = useCallback(
     (projectId: string, fileId: string) => {
-      const next = projects.map((p) => {
-        if (p.id !== projectId) return p;
-        return { ...p, files: p.files.filter((f) => f.id !== fileId), updatedAt: Date.now() };
-      });
+      const next = projects.map((p) =>
+        p.id !== projectId ? p : { ...p, files: p.files.filter((f) => f.id !== fileId), updatedAt: Date.now() }
+      );
       saveProjects(next);
       const updated = next.find((p) => p.id === projectId);
       if (updated && activeProject?.id === projectId) setActiveProject(updated);
@@ -403,13 +329,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const sendMessage = useCallback(
-    async (text: string) => {
+    async (
+      text: string,
+      opts?: {
+        onToken?: (token: string) => void;
+        runInference?: (prompt: string, onToken: (t: string) => void, o?: any) => Promise<string>;
+        loadedModelName?: string;
+      }
+    ) => {
       const userMsg: Message = {
-        id: genId(),
-        role: "user",
-        content: text,
-        timestamp: Date.now(),
-        projectId: activeProject?.id,
+        id: genId(), role: "user", content: text,
+        timestamp: Date.now(), projectId: activeProject?.id,
       };
       const contextMsgs = [...messages, userMsg];
       await saveMessages(contextMsgs);
@@ -417,29 +347,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       try {
         let responseText = "";
-        const chatPayload = {
-          model: llmConfig.mode === "local" ? llmConfig.pocketpalModel : llmConfig.cloudModel,
-          messages: [
-            { role: "system", content: llmConfig.systemPrompt },
-            ...contextMsgs.slice(-20).map((m) => ({ role: m.role, content: m.content })),
-          ],
-          temperature: llmConfig.temperature,
-          max_tokens: llmConfig.maxTokens,
-        };
 
-        if (llmConfig.mode === "local") {
-          const res = await fetch(llmConfig.pocketpalEndpoint, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(chatPayload),
-          });
-          if (!res.ok) {
-            const errBody = await res.text().catch(() => "");
-            throw new Error(`PocketPal error ${res.status}: ${errBody}`);
-          }
-          const data = await res.json();
-          responseText = data?.choices?.[0]?.message?.content ?? "No response from local model.";
+        if (llmConfig.mode === "local" && opts?.runInference) {
+          // On-device inference via llama.rn
+          const conversationText = contextMsgs
+            .slice(-10)
+            .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.content}`)
+            .join("\n");
+          responseText = await opts.runInference(
+            conversationText,
+            opts.onToken ?? (() => {}),
+            { temperature: llmConfig.temperature, maxTokens: llmConfig.maxTokens }
+          );
+        } else if (llmConfig.mode === "local" && !opts?.runInference) {
+          responseText =
+            "**No model loaded**\n\nGo to the **Models tab** to download and load a model on your device, then come back to chat.\n\nOr switch to **Cloud LLM** in Settings if you have an API key.";
         } else {
+          // Cloud LLM
           if (!llmConfig.cloudApiKey.trim()) {
             throw new Error("No API key set. Go to Settings → Cloud and enter your API key.");
           }
@@ -450,34 +374,34 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               "Content-Type": "application/json",
               Authorization: `Bearer ${llmConfig.cloudApiKey}`,
             },
-            body: JSON.stringify(chatPayload),
+            body: JSON.stringify({
+              model: llmConfig.cloudModel,
+              messages: [
+                { role: "system", content: llmConfig.systemPrompt },
+                ...contextMsgs.slice(-20).map((m) => ({ role: m.role, content: m.content })),
+              ],
+              temperature: llmConfig.temperature,
+              max_tokens: llmConfig.maxTokens,
+            }),
           });
           if (!res.ok) {
             const errBody = await res.text().catch(() => "");
             throw new Error(`${llmConfig.cloudProvider} error ${res.status}: ${errBody}`);
           }
           const data = await res.json();
-          responseText = data?.choices?.[0]?.message?.content ?? "No response from cloud model.";
+          responseText = data?.choices?.[0]?.message?.content ?? "No response.";
         }
 
         const assistantMsg: Message = {
-          id: genId(),
-          role: "assistant",
-          content: responseText,
-          timestamp: Date.now(),
-          projectId: activeProject?.id,
+          id: genId(), role: "assistant", content: responseText,
+          timestamp: Date.now(), projectId: activeProject?.id,
         };
         await saveMessages([...contextMsgs, assistantMsg]);
       } catch (err: unknown) {
-        const isLocal = llmConfig.mode === "local";
         const errText = err instanceof Error ? err.message : String(err);
-        const hint = isLocal
-          ? "Make sure PocketPal is open on your device with the API server enabled."
-          : "Check your API key in Settings.";
         const errMsg: Message = {
-          id: genId(),
-          role: "assistant",
-          content: `**Error**\n\n${errText}\n\n${hint}`,
+          id: genId(), role: "assistant",
+          content: `**Error**\n\n${errText}`,
           timestamp: Date.now(),
         };
         await saveMessages([...contextMsgs, errMsg]);
@@ -488,20 +412,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [messages, llmConfig, activeProject]
   );
 
-  const clearMessages = useCallback(async () => {
-    await saveMessages([]);
-  }, []);
+  const clearMessages = useCallback(async () => { await saveMessages([]); }, []);
 
   const updateLLMConfig = useCallback(
     async (config: Partial<LLMConfig>) => {
       const next = { ...llmConfig, ...config };
-      // Auto-fill endpoint and model when switching providers
       if (config.cloudProvider && config.cloudProvider !== llmConfig.cloudProvider) {
         const preset = CLOUD_PRESETS[config.cloudProvider];
-        if (preset) {
-          next.cloudEndpoint = preset.endpoint;
-          next.cloudModel = preset.model;
-        }
+        if (preset) { next.cloudEndpoint = preset.endpoint; next.cloudModel = preset.model; }
       }
       setLLMConfig(next);
       await AsyncStorage.setItem("llmConfig", JSON.stringify(next));
@@ -530,28 +448,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   return (
     <AppContext.Provider
       value={{
-        projects,
-        activeProject,
-        activeFile,
-        messages,
-        llmConfig,
-        ftpConnections,
-        isLoading,
-        pocketpalStatus,
-        setActiveProject,
-        setActiveFile,
-        createProject,
-        updateProject,
-        deleteProject,
-        createFile,
-        updateFile,
-        deleteFile,
-        sendMessage,
-        clearMessages,
-        updateLLMConfig,
-        addFTPConnection,
-        removeFTPConnection,
-        checkPocketpalStatus,
+        projects, activeProject, activeFile, messages, llmConfig,
+        ftpConnections, isLoading,
+        setActiveProject, setActiveFile, createProject, updateProject,
+        deleteProject, createFile, updateFile, deleteFile,
+        sendMessage, clearMessages, updateLLMConfig,
+        addFTPConnection, removeFTPConnection,
       }}
     >
       {children}

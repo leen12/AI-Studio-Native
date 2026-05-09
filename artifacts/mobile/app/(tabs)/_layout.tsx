@@ -1,7 +1,7 @@
 import { Tabs } from "expo-router";
 import { Feather } from "@expo/vector-icons";
 import React from "react";
-import { Platform, StyleSheet } from "react-native";
+import { Platform } from "react-native";
 import { useColors } from "@/hooks/useColors";
 
 export default function TabLayout() {
@@ -48,20 +48,20 @@ export default function TabLayout() {
         }}
       />
       <Tabs.Screen
+        name="models"
+        options={{
+          title: "Models",
+          tabBarIcon: ({ color, size }) => (
+            <Feather name="cpu" size={size} color={color} />
+          ),
+        }}
+      />
+      <Tabs.Screen
         name="editor"
         options={{
           title: "Editor",
           tabBarIcon: ({ color, size }) => (
             <Feather name="code" size={size} color={color} />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="network"
-        options={{
-          title: "Network",
-          tabBarIcon: ({ color, size }) => (
-            <Feather name="server" size={size} color={color} />
           ),
         }}
       />
@@ -74,8 +74,7 @@ export default function TabLayout() {
           ),
         }}
       />
+      <Tabs.Screen name="network" options={{ href: null }} />
     </Tabs>
   );
 }
-
-const styles = StyleSheet.create({});

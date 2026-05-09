@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -15,56 +15,76 @@ import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useColors } from "@/hooks/useColors";
 import { useApp, type Message } from "@/context/AppContext";
+import { useModel } from "@/context/ModelContext";
 import { MessageBubble } from "@/components/MessageBubble";
-import { StatusBadge } from "@/components/StatusBadge";
 
 const QUICK_PROMPTS = [
   "Build a simple todo app in HTML/CSS/JS",
   "Create a REST API with Express.js",
   "Generate a React Native screen",
-  "Fix the bugs in my code",
-  "Explain how to deploy via FTP",
+  "Explain async/await with examples",
+  "Write a Python web scraper",
 ];
 
 export default function ChatScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { messages, sendMessage, clearMessages, isLoading, pocketpalStatus, llmConfig } = useApp();
+  const { messages, sendMessage, clearMessages, isLoading, llmConfig } = useApp();
+  const { loadedModel, runInference, isExpoGo } = useModel();
   const [input, setInput] = useState("");
+  const [streamingText, setStreamingText] = useState("");
   const listRef = useRef<FlatList<Message>>(null);
 
   const bottomPad = insets.bottom + 12;
+
+  // Status line in header
+  const statusLabel = (() => {
+    if (llmConfig.mode === "cloud") {
+      return llmConfig.cloudApiKey
+        ? `Cloud · ${llmConfig.cloudModel}`
+        : "Cloud — add API key in Settings";
+    }
+    if (loadedModel) return `On-device · ${loadedModel.name}`;
+    return "No model loaded — go to Models tab";
+  })();
+
+  const statusColor = (() => {
+    if (llmConfig.mode === "cloud") return llmConfig.cloudApiKey ? colors.success : colors.warning;
+    return loadedModel ? colors.success : colors.warning;
+  })();
 
   async function handleSend() {
     const text = input.trim();
     if (!text || isLoading) return;
     setInput("");
+    setStreamingText("");
     await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    await sendMessage(text);
-  }
 
-  async function handleQuickPrompt(p: string) {
-    await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    setInput(p);
+    const needsLocalInference = llmConfig.mode === "local" && loadedModel;
+    await sendMessage(text, {
+      onToken: needsLocalInference
+        ? (token) => setStreamingText((s) => s + token)
+        : undefined,
+      runInference: needsLocalInference ? runInference : undefined,
+      loadedModelName: loadedModel?.name,
+    });
+    setStreamingText("");
   }
 
   const reversed = [...messages].reverse();
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
+      {/* Header */}
       <View style={[styles.header, { borderBottomColor: colors.border, paddingTop: insets.top + 12 }]}>
-        <View>
+        <View style={{ flex: 1 }}>
           <Text style={[styles.headerTitle, { color: colors.foreground }]}>WorkshopAI</Text>
-          <StatusBadge
-            status={pocketpalStatus}
-            label={
-              pocketpalStatus === "online"
-                ? `PocketPal · ${llmConfig.pocketpalModel.split("-").slice(0, 2).join("-")}`
-                : pocketpalStatus === "checking"
-                ? "Checking PocketPal..."
-                : "PocketPal offline — check Settings"
-            }
-          />
+          <View style={styles.statusRow}>
+            <View style={[styles.statusDot, { backgroundColor: statusColor }]} />
+            <Text style={[styles.statusText, { color: colors.mutedForeground }]} numberOfLines={1}>
+              {statusLabel}
+            </Text>
+          </View>
         </View>
         <Pressable
           onPress={async () => {
@@ -96,8 +116,18 @@ export default function ChatScreen() {
             isLoading ? (
               <View style={styles.typingRow}>
                 <View style={[styles.typingBubble, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                  <ActivityIndicator size="small" color={colors.primary} />
-                  <Text style={[styles.typingText, { color: colors.mutedForeground }]}>Thinking...</Text>
+                  {streamingText ? (
+                    <Text style={[styles.streamingText, { color: colors.foreground }]} numberOfLines={3}>
+                      {streamingText}
+                    </Text>
+                  ) : (
+                    <>
+                      <ActivityIndicator size="small" color={colors.primary} />
+                      <Text style={[styles.typingText, { color: colors.mutedForeground }]}>
+                        {loadedModel && llmConfig.mode === "local" ? `${loadedModel.name} thinking...` : "Thinking..."}
+                      </Text>
+                    </>
+                  )}
                 </View>
               </View>
             ) : null
@@ -110,13 +140,17 @@ export default function ChatScreen() {
                 </View>
                 <Text style={[styles.emptyTitle, { color: colors.foreground }]}>WorkshopAI Builder</Text>
                 <Text style={[styles.emptySubtitle, { color: colors.mutedForeground }]}>
-                  AI-powered development on your Android device. Connect PocketPal for local inference.
+                  {loadedModel
+                    ? `${loadedModel.name} is loaded and ready. Start coding!`
+                    : isExpoGo
+                    ? "Running in Expo Go — use Cloud LLM or build an APK for on-device models."
+                    : "Download a model from the Models tab for 100% offline AI."}
                 </Text>
                 <View style={styles.quickGrid}>
                   {QUICK_PROMPTS.map((p) => (
                     <Pressable
                       key={p}
-                      onPress={() => handleQuickPrompt(p)}
+                      onPress={() => setInput(p)}
                       style={({ pressed }) => [
                         styles.quickBtn,
                         { backgroundColor: colors.card, borderColor: colors.border, opacity: pressed ? 0.7 : 1 },
@@ -146,7 +180,6 @@ export default function ChatScreen() {
               onChangeText={setInput}
               multiline
               maxLength={4000}
-              onSubmitEditing={handleSend}
               blurOnSubmit={false}
             />
             <Pressable
@@ -160,7 +193,11 @@ export default function ChatScreen() {
                 },
               ]}
             >
-              <Feather name="arrow-up" size={16} color={input.trim() ? colors.primaryForeground : colors.mutedForeground} />
+              <Feather
+                name="arrow-up"
+                size={16}
+                color={input.trim() && !isLoading ? colors.primaryForeground : colors.mutedForeground}
+              />
             </Pressable>
           </View>
         </View>
@@ -179,20 +216,56 @@ const styles = StyleSheet.create({
     paddingBottom: 12,
     borderBottomWidth: 1,
   },
-  headerTitle: { fontSize: 17, fontFamily: "Inter_600SemiBold", marginBottom: 2 },
+  headerTitle: { fontSize: 17, fontWeight: "600", marginBottom: 2 },
+  statusRow: { flexDirection: "row", alignItems: "center", gap: 5 },
+  statusDot: { width: 6, height: 6, borderRadius: 3 },
+  statusText: { fontSize: 12 },
   typingRow: { alignItems: "flex-start", paddingHorizontal: 12, marginBottom: 8 },
-  typingBubble: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12, borderWidth: 1 },
-  typingText: { fontSize: 13, fontFamily: "Inter_400Regular" },
+  typingBubble: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+    maxWidth: "80%",
+  },
+  typingText: { fontSize: 13 },
+  streamingText: { fontSize: 13, lineHeight: 18, maxWidth: 260 },
   emptyContainer: { alignItems: "center", paddingHorizontal: 24, paddingTop: 60 },
-  logoBox: { width: 64, height: 64, borderRadius: 16, alignItems: "center", justifyContent: "center", borderWidth: 1, marginBottom: 16 },
-  logoText: { fontSize: 32, fontFamily: "Inter_700Bold" },
-  emptyTitle: { fontSize: 20, fontFamily: "Inter_700Bold", marginBottom: 8 },
-  emptySubtitle: { fontSize: 14, fontFamily: "Inter_400Regular", textAlign: "center", lineHeight: 20, marginBottom: 24 },
+  logoBox: {
+    width: 64,
+    height: 64,
+    borderRadius: 16,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    marginBottom: 16,
+  },
+  logoText: { fontSize: 32, fontWeight: "700" },
+  emptyTitle: { fontSize: 20, fontWeight: "700", marginBottom: 8 },
+  emptySubtitle: { fontSize: 14, textAlign: "center", lineHeight: 20, marginBottom: 24 },
   quickGrid: { width: "100%", gap: 8 },
   quickBtn: { padding: 12, borderRadius: 10, borderWidth: 1 },
-  quickText: { fontSize: 13, fontFamily: "Inter_400Regular" },
+  quickText: { fontSize: 13 },
   inputContainer: { borderTopWidth: 1, paddingHorizontal: 12, paddingTop: 10 },
-  inputRow: { flexDirection: "row", alignItems: "flex-end", borderRadius: 12, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 8, gap: 8 },
-  input: { flex: 1, fontSize: 15, fontFamily: "Inter_400Regular", maxHeight: 120, lineHeight: 20 },
-  sendBtn: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", flexShrink: 0 },
+  inputRow: {
+    flexDirection: "row",
+    alignItems: "flex-end",
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    gap: 8,
+  },
+  input: { flex: 1, fontSize: 15, maxHeight: 120, lineHeight: 20 },
+  sendBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
+  },
 });
