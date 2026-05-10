@@ -1,0 +1,12 @@
+{
+  "expo": {
+    "extra": {
+      "eas": {
+        "projectId": "22e59ac0-33b7-4aad-b7fe-3fd929b050f5"
+      }
+    },
+    "android": {
+      "package": "com.leen12.workspace"
+    }
+  }
+}
