@@ -32,7 +32,7 @@ export default function TabLayout() {
       <Tabs.Screen
         name="index"
         options={{
-          title: "AI Chat",
+          title: "Chat",
           tabBarIcon: ({ color, size }) => (
             <Feather name="message-circle" size={size} color={color} />
           ),
@@ -48,20 +48,29 @@ export default function TabLayout() {
         }}
       />
       <Tabs.Screen
-        name="models"
-        options={{
-          title: "Models",
-          tabBarIcon: ({ color, size }) => (
-            <Feather name="cpu" size={size} color={color} />
-          ),
-        }}
-      />
-      <Tabs.Screen
         name="editor"
         options={{
           title: "Editor",
           tabBarIcon: ({ color, size }) => (
             <Feather name="code" size={size} color={color} />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="canvas"
+        options={{
+          title: "Preview",
+          tabBarIcon: ({ color, size }) => (
+            <Feather name="monitor" size={size} color={color} />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="models"
+        options={{
+          title: "Models",
+          tabBarIcon: ({ color, size }) => (
+            <Feather name="cpu" size={size} color={color} />
           ),
         }}
       />

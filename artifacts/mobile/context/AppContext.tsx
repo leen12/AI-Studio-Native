@@ -35,6 +35,28 @@ export interface Message {
   projectId?: string;
 }
 
+export interface Chat {
+  id: string;
+  name: string;
+  messages: Message[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface Memory {
+  id: string;
+  text: string;
+  createdAt: number;
+}
+
+export interface MCPServer {
+  id: string;
+  name: string;
+  url: string;
+  description: string;
+  enabled: boolean;
+}
+
 export interface LLMConfig {
   mode: "local" | "cloud";
   cloudProvider: "groq" | "openai" | "custom";
@@ -58,13 +80,10 @@ export interface FTPConnection {
 }
 
 interface AppContextType {
+  // Projects
   projects: Project[];
   activeProject: Project | null;
   activeFile: ProjectFile | null;
-  messages: Message[];
-  llmConfig: LLMConfig;
-  ftpConnections: FTPConnection[];
-  isLoading: boolean;
   setActiveProject: (p: Project | null) => void;
   setActiveFile: (f: ProjectFile | null) => void;
   createProject: (name: string, type: Project["type"]) => Project;
@@ -73,31 +92,149 @@ interface AppContextType {
   createFile: (projectId: string, name: string, language: string) => ProjectFile;
   updateFile: (projectId: string, file: ProjectFile) => void;
   deleteFile: (projectId: string, fileId: string) => void;
+
+  // Chats
+  chats: Chat[];
+  activeChat: Chat | null;
+  activeChatId: string | null;
+  messages: Message[]; // shorthand for activeChat.messages
+  isLoading: boolean;
+  createChat: (name?: string) => Chat;
+  switchChat: (id: string) => void;
+  renameChat: (id: string, name: string) => void;
+  deleteChat: (id: string) => void;
   sendMessage: (
     text: string,
     opts?: {
       onToken?: (token: string) => void;
       runInference?: (prompt: string, onToken: (t: string) => void, opts?: any) => Promise<string>;
       loadedModelName?: string;
+      skillInstruction?: string;
     }
   ) => Promise<void>;
   clearMessages: () => void;
+
+  // Memory
+  memories: Memory[];
+  addMemory: (text: string) => void;
+  removeMemory: (id: string) => void;
+  clearMemories: () => void;
+
+  // LLM
+  llmConfig: LLMConfig;
   updateLLMConfig: (config: Partial<LLMConfig>) => void;
+
+  // MCP
+  mcpServers: MCPServer[];
+  addMCPServer: (s: Omit<MCPServer, "id">) => void;
+  updateMCPServer: (s: MCPServer) => void;
+  removeMCPServer: (id: string) => void;
+
+  // FTP
+  ftpConnections: FTPConnection[];
   addFTPConnection: (conn: Omit<FTPConnection, "id">) => void;
   removeFTPConnection: (id: string) => void;
 }
 
-const DEFAULT_SYSTEM_PROMPT = `You are WorkshopAI, an elite mobile development assistant. You help users build apps, websites, and APIs on their Android device.
+export const DEFAULT_SYSTEM_PROMPT = `You are WorkshopAI, an elite mobile development assistant running on Android. You help users build apps, websites, and APIs directly from their phone.
 
 Your capabilities:
-- Generate production-grade code (React Native, HTML/CSS/JS, Node.js, Python)
-- Debug and fix code issues
-- Explain technical concepts clearly
-- Suggest architecture improvements
-- Help with FTP/SFTP deployments
+- Generate production-grade code (React Native, HTML/CSS/JS, Node.js, Python, TypeScript)
+- Debug and fix code with clear explanations
+- Design software architecture and suggest best practices
+- Help with FTP/SFTP deployments and server configurations
+- Explain technical concepts at the right level for the user
 
-Always format code responses with proper markdown code blocks and language identifiers.
-Keep responses concise and actionable. When generating files, clearly label each file.`;
+Guidelines:
+- Always wrap code in markdown code blocks with language identifiers (e.g. \`\`\`javascript)
+- When generating multiple files, clearly label each with its filename
+- Be concise and actionable — the user is on mobile, keep responses focused
+- Ask clarifying questions when requirements are ambiguous
+- If generating a full app, start with the core structure then offer to expand`;
+
+export const SYSTEM_PROMPT_TEMPLATES = [
+  {
+    id: "default",
+    label: "WorkshopAI (Default)",
+    icon: "cpu",
+    prompt: DEFAULT_SYSTEM_PROMPT,
+  },
+  {
+    id: "coding",
+    label: "Senior Engineer",
+    icon: "code",
+    prompt: `You are a senior software engineer with 15+ years of experience. You write clean, maintainable, production-ready code.
+
+- Follow SOLID principles and design patterns
+- Always consider edge cases, error handling, and security
+- Write self-documenting code with clear variable names
+- Suggest tests when appropriate
+- Point out potential performance issues
+- Use modern language features and best practices
+- Format all code with proper indentation and markdown code blocks`,
+  },
+  {
+    id: "react-native",
+    label: "React Native Expert",
+    icon: "smartphone",
+    prompt: `You are a React Native and Expo expert specializing in cross-platform mobile development.
+
+- Use functional components with hooks exclusively
+- Apply proper TypeScript types for all props and state
+- Use StyleSheet.create for all styles
+- Follow Expo best practices and use Expo SDK packages when available
+- Consider Android/iOS differences and handle platform-specific code with Platform.OS
+- Optimize for performance with useCallback, useMemo, and React.memo where appropriate
+- Use react-navigation or expo-router for navigation
+- Format all code with markdown code blocks`,
+  },
+  {
+    id: "python",
+    label: "Python Expert",
+    icon: "terminal",
+    prompt: `You are a Python expert with deep knowledge of the ecosystem.
+
+- Write idiomatic, Pythonic code following PEP 8
+- Use type hints for all function signatures
+- Write docstrings for all classes and functions
+- Prefer standard library solutions when available
+- Use virtual environments and requirements.txt
+- Apply appropriate design patterns (decorators, context managers, generators)
+- Consider performance with profiling suggestions when relevant
+- Format all code with markdown python code blocks`,
+  },
+  {
+    id: "devops",
+    label: "DevOps & Deployment",
+    icon: "server",
+    prompt: `You are a DevOps engineer and Linux system administrator.
+
+- Provide clear shell commands with explanations
+- Write Dockerfiles and docker-compose configs
+- Configure CI/CD pipelines (GitHub Actions, etc.)
+- Set up Nginx/Apache reverse proxies
+- Manage SSL certificates and security configurations
+- Troubleshoot server and networking issues
+- Always explain what each command does before showing it
+- Format all commands in markdown code blocks`,
+  },
+  {
+    id: "api",
+    label: "API Designer",
+    icon: "zap",
+    prompt: `You are a REST API design expert.
+
+- Follow RESTful principles and HTTP standards
+- Design clear, consistent endpoint naming conventions
+- Write OpenAPI/Swagger specifications when requested
+- Implement proper error handling and HTTP status codes
+- Consider authentication (JWT, OAuth, API keys)
+- Add input validation and sanitization
+- Design for pagination, filtering, and sorting
+- Consider rate limiting and security best practices
+- Format all code and specs in markdown code blocks`,
+  },
+];
 
 const DEFAULT_LLM_CONFIG: LLMConfig = {
   mode: "local",
@@ -209,11 +346,18 @@ function genId(): string {
   return Date.now().toString() + Math.random().toString(36).substring(2, 9);
 }
 
+function makeDefaultChat(): Chat {
+  return { id: genId(), name: "New Chat", messages: [], createdAt: Date.now(), updatedAt: Date.now() };
+}
+
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [activeProject, setActiveProject] = useState<Project | null>(null);
   const [activeFile, setActiveFile] = useState<ProjectFile | null>(null);
-  const [messages, setMessages] = useState<Message[]>([]);
+  const [chats, setChats] = useState<Chat[]>([]);
+  const [activeChatId, setActiveChatId] = useState<string | null>(null);
+  const [memories, setMemories] = useState<Memory[]>([]);
+  const [mcpServers, setMcpServers] = useState<MCPServer[]>([]);
   const [llmConfig, setLLMConfig] = useState<LLMConfig>(DEFAULT_LLM_CONFIG);
   const [ftpConnections, setFTPConnections] = useState<FTPConnection[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -222,17 +366,49 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   async function loadData() {
     try {
-      const [pStr, mStr, cStr, fStr] = await Promise.all([
+      const [pStr, cStr, chStr, mStr, mcpStr, fStr] = await Promise.all([
         AsyncStorage.getItem("projects"),
-        AsyncStorage.getItem("messages"),
         AsyncStorage.getItem("llmConfig"),
+        AsyncStorage.getItem("chats_v2"),
+        AsyncStorage.getItem("memories"),
+        AsyncStorage.getItem("mcpServers"),
         AsyncStorage.getItem("ftpConnections"),
       ]);
+
       if (pStr) setProjects(JSON.parse(pStr));
-      if (mStr) setMessages(JSON.parse(mStr));
       if (cStr) setLLMConfig({ ...DEFAULT_LLM_CONFIG, ...JSON.parse(cStr) });
+      if (mStr) setMemories(JSON.parse(mStr));
+      if (mcpStr) setMcpServers(JSON.parse(mcpStr));
       if (fStr) setFTPConnections(JSON.parse(fStr));
+
+      if (chStr) {
+        const parsed: Chat[] = JSON.parse(chStr);
+        if (parsed.length > 0) {
+          setChats(parsed);
+          setActiveChatId(parsed[0].id);
+          return;
+        }
+      }
+
+      // Migrate old messages or create default chat
+      const oldMsgs = await AsyncStorage.getItem("messages");
+      const defaultChat = makeDefaultChat();
+      if (oldMsgs) {
+        const msgs: Message[] = JSON.parse(oldMsgs);
+        defaultChat.messages = msgs;
+        defaultChat.name = msgs.length > 0 ? "Previous Chat" : "New Chat";
+        await AsyncStorage.removeItem("messages");
+      }
+      const initialChats = [defaultChat];
+      setChats(initialChats);
+      setActiveChatId(defaultChat.id);
+      await AsyncStorage.setItem("chats_v2", JSON.stringify(initialChats));
     } catch {}
+  }
+
+  async function saveChats(next: Chat[]) {
+    setChats(next);
+    await AsyncStorage.setItem("chats_v2", JSON.stringify(next));
   }
 
   async function saveProjects(p: Project[]) {
@@ -240,11 +416,202 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await AsyncStorage.setItem("projects", JSON.stringify(p));
   }
 
-  async function saveMessages(m: Message[]) {
-    setMessages(m);
-    await AsyncStorage.setItem("messages", JSON.stringify(m.slice(-100)));
+  async function saveMemories(m: Memory[]) {
+    setMemories(m);
+    await AsyncStorage.setItem("memories", JSON.stringify(m));
   }
 
+  async function saveMcpServers(s: MCPServer[]) {
+    setMcpServers(s);
+    await AsyncStorage.setItem("mcpServers", JSON.stringify(s));
+  }
+
+  const activeChat = chats.find((c) => c.id === activeChatId) ?? chats[0] ?? null;
+  const messages = activeChat?.messages ?? [];
+
+  // --- Chat methods ---
+  const createChat = useCallback(
+    (name?: string): Chat => {
+      const chat = makeDefaultChat();
+      if (name) chat.name = name;
+      const next = [chat, ...chats];
+      saveChats(next);
+      setActiveChatId(chat.id);
+      return chat;
+    },
+    [chats]
+  );
+
+  const switchChat = useCallback((id: string) => {
+    setActiveChatId(id);
+  }, []);
+
+  const renameChat = useCallback(
+    (id: string, name: string) => {
+      const next = chats.map((c) => (c.id === id ? { ...c, name, updatedAt: Date.now() } : c));
+      saveChats(next);
+    },
+    [chats]
+  );
+
+  const deleteChat = useCallback(
+    (id: string) => {
+      const next = chats.filter((c) => c.id !== id);
+      if (next.length === 0) {
+        const fresh = makeDefaultChat();
+        saveChats([fresh]);
+        setActiveChatId(fresh.id);
+      } else {
+        saveChats(next);
+        if (activeChatId === id) setActiveChatId(next[0].id);
+      }
+    },
+    [chats, activeChatId]
+  );
+
+  const clearMessages = useCallback(async () => {
+    if (!activeChatId) return;
+    const next = chats.map((c) =>
+      c.id === activeChatId ? { ...c, messages: [], updatedAt: Date.now() } : c
+    );
+    await saveChats(next);
+  }, [chats, activeChatId]);
+
+  // --- Memory methods ---
+  const addMemory = useCallback(
+    (text: string) => {
+      const m: Memory = { id: genId(), text: text.trim(), createdAt: Date.now() };
+      saveMemories([m, ...memories]);
+    },
+    [memories]
+  );
+
+  const removeMemory = useCallback(
+    (id: string) => {
+      saveMemories(memories.filter((m) => m.id !== id));
+    },
+    [memories]
+  );
+
+  const clearMemories = useCallback(() => {
+    saveMemories([]);
+  }, []);
+
+  // --- sendMessage ---
+  const sendMessage = useCallback(
+    async (
+      text: string,
+      opts?: {
+        onToken?: (token: string) => void;
+        runInference?: (prompt: string, onToken: (t: string) => void, o?: any) => Promise<string>;
+        loadedModelName?: string;
+        skillInstruction?: string;
+      }
+    ) => {
+      const chatId = activeChatId ?? chats[0]?.id;
+      if (!chatId) return;
+
+      const currentChat = chats.find((c) => c.id === chatId) ?? chats[0];
+      if (!currentChat) return;
+
+      const userMsg: Message = {
+        id: genId(), role: "user", content: text,
+        timestamp: Date.now(), projectId: activeProject?.id,
+      };
+
+      // Auto-name chat from first message
+      const isFirstMessage = currentChat.messages.length === 0;
+      const chatName = isFirstMessage
+        ? text.slice(0, 40) + (text.length > 40 ? "…" : "")
+        : currentChat.name;
+
+      const updatedMessages = [...currentChat.messages, userMsg];
+      const updatedChat = { ...currentChat, messages: updatedMessages, name: chatName, updatedAt: Date.now() };
+      const chatsWithUserMsg = chats.map((c) => (c.id === chatId ? updatedChat : c));
+      await saveChats(chatsWithUserMsg);
+      setIsLoading(true);
+
+      // Build system prompt with memories injected
+      const memoryBlock =
+        memories.length > 0
+          ? `\n\nKnown facts about the user (from memory):\n${memories.map((m) => `- ${m.text}`).join("\n")}`
+          : "";
+      const skillBlock = opts?.skillInstruction
+        ? `\n\nFor this response: ${opts.skillInstruction}`
+        : "";
+      const systemContent = llmConfig.systemPrompt + memoryBlock + skillBlock;
+
+      try {
+        let responseText = "";
+
+        if (llmConfig.mode === "local" && opts?.runInference) {
+          const conversationText = updatedMessages
+            .slice(-12)
+            .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.content}`)
+            .join("\n");
+          responseText = await opts.runInference(
+            conversationText,
+            opts.onToken ?? (() => {}),
+            { temperature: llmConfig.temperature, maxTokens: llmConfig.maxTokens }
+          );
+        } else if (llmConfig.mode === "local" && !opts?.runInference) {
+          responseText =
+            "**No model loaded**\n\nGo to the **Models tab** to download and load a model, or switch to **Cloud LLM** in Settings.";
+        } else {
+          if (!llmConfig.cloudApiKey.trim()) {
+            throw new Error("No API key set. Go to Settings → Cloud and enter your API key.");
+          }
+          const endpoint = llmConfig.cloudEndpoint || CLOUD_PRESETS[llmConfig.cloudProvider]?.endpoint;
+          const res = await fetch(endpoint, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${llmConfig.cloudApiKey}`,
+            },
+            body: JSON.stringify({
+              model: llmConfig.cloudModel,
+              messages: [
+                { role: "system", content: systemContent },
+                ...updatedMessages.slice(-20).map((m) => ({ role: m.role, content: m.content })),
+              ],
+              temperature: llmConfig.temperature,
+              max_tokens: llmConfig.maxTokens,
+            }),
+          });
+          if (!res.ok) {
+            const errBody = await res.text().catch(() => "");
+            throw new Error(`${llmConfig.cloudProvider} error ${res.status}: ${errBody}`);
+          }
+          const data = await res.json();
+          responseText = data?.choices?.[0]?.message?.content ?? "No response.";
+        }
+
+        const assistantMsg: Message = {
+          id: genId(), role: "assistant", content: responseText,
+          timestamp: Date.now(), projectId: activeProject?.id,
+        };
+        const finalMessages = [...updatedMessages, assistantMsg];
+        const finalChat = { ...updatedChat, messages: finalMessages, updatedAt: Date.now() };
+        const finalChats = chatsWithUserMsg.map((c) => (c.id === chatId ? finalChat : c));
+        await saveChats(finalChats);
+      } catch (err: unknown) {
+        const errText = err instanceof Error ? err.message : String(err);
+        const errMsg: Message = {
+          id: genId(), role: "assistant",
+          content: `**Error**\n\n${errText}`,
+          timestamp: Date.now(),
+        };
+        const failedChat = { ...updatedChat, messages: [...updatedMessages, errMsg], updatedAt: Date.now() };
+        const failedChats = chatsWithUserMsg.map((c) => (c.id === chatId ? failedChat : c));
+        await saveChats(failedChats);
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [chats, activeChatId, llmConfig, activeProject, memories]
+  );
+
+  // --- Project methods ---
   const createProject = useCallback(
     (name: string, type: Project["type"]): Project => {
       const now = Date.now();
@@ -328,92 +695,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [projects, activeProject, activeFile]
   );
 
-  const sendMessage = useCallback(
-    async (
-      text: string,
-      opts?: {
-        onToken?: (token: string) => void;
-        runInference?: (prompt: string, onToken: (t: string) => void, o?: any) => Promise<string>;
-        loadedModelName?: string;
-      }
-    ) => {
-      const userMsg: Message = {
-        id: genId(), role: "user", content: text,
-        timestamp: Date.now(), projectId: activeProject?.id,
-      };
-      const contextMsgs = [...messages, userMsg];
-      await saveMessages(contextMsgs);
-      setIsLoading(true);
-
-      try {
-        let responseText = "";
-
-        if (llmConfig.mode === "local" && opts?.runInference) {
-          // On-device inference via llama.rn
-          const conversationText = contextMsgs
-            .slice(-10)
-            .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.content}`)
-            .join("\n");
-          responseText = await opts.runInference(
-            conversationText,
-            opts.onToken ?? (() => {}),
-            { temperature: llmConfig.temperature, maxTokens: llmConfig.maxTokens }
-          );
-        } else if (llmConfig.mode === "local" && !opts?.runInference) {
-          responseText =
-            "**No model loaded**\n\nGo to the **Models tab** to download and load a model on your device, then come back to chat.\n\nOr switch to **Cloud LLM** in Settings if you have an API key.";
-        } else {
-          // Cloud LLM
-          if (!llmConfig.cloudApiKey.trim()) {
-            throw new Error("No API key set. Go to Settings → Cloud and enter your API key.");
-          }
-          const endpoint = llmConfig.cloudEndpoint || CLOUD_PRESETS[llmConfig.cloudProvider]?.endpoint;
-          const res = await fetch(endpoint, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${llmConfig.cloudApiKey}`,
-            },
-            body: JSON.stringify({
-              model: llmConfig.cloudModel,
-              messages: [
-                { role: "system", content: llmConfig.systemPrompt },
-                ...contextMsgs.slice(-20).map((m) => ({ role: m.role, content: m.content })),
-              ],
-              temperature: llmConfig.temperature,
-              max_tokens: llmConfig.maxTokens,
-            }),
-          });
-          if (!res.ok) {
-            const errBody = await res.text().catch(() => "");
-            throw new Error(`${llmConfig.cloudProvider} error ${res.status}: ${errBody}`);
-          }
-          const data = await res.json();
-          responseText = data?.choices?.[0]?.message?.content ?? "No response.";
-        }
-
-        const assistantMsg: Message = {
-          id: genId(), role: "assistant", content: responseText,
-          timestamp: Date.now(), projectId: activeProject?.id,
-        };
-        await saveMessages([...contextMsgs, assistantMsg]);
-      } catch (err: unknown) {
-        const errText = err instanceof Error ? err.message : String(err);
-        const errMsg: Message = {
-          id: genId(), role: "assistant",
-          content: `**Error**\n\n${errText}`,
-          timestamp: Date.now(),
-        };
-        await saveMessages([...contextMsgs, errMsg]);
-      } finally {
-        setIsLoading(false);
-      }
-    },
-    [messages, llmConfig, activeProject]
-  );
-
-  const clearMessages = useCallback(async () => { await saveMessages([]); }, []);
-
+  // --- LLM config ---
   const updateLLMConfig = useCallback(
     async (config: Partial<LLMConfig>) => {
       const next = { ...llmConfig, ...config };
@@ -427,6 +709,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [llmConfig]
   );
 
+  // --- MCP ---
+  const addMCPServer = useCallback(
+    (s: Omit<MCPServer, "id">) => {
+      saveMcpServers([...mcpServers, { ...s, id: genId() }]);
+    },
+    [mcpServers]
+  );
+
+  const updateMCPServer = useCallback(
+    (s: MCPServer) => {
+      saveMcpServers(mcpServers.map((x) => (x.id === s.id ? s : x)));
+    },
+    [mcpServers]
+  );
+
+  const removeMCPServer = useCallback(
+    (id: string) => {
+      saveMcpServers(mcpServers.filter((x) => x.id !== id));
+    },
+    [mcpServers]
+  );
+
+  // --- FTP ---
   const addFTPConnection = useCallback(
     async (conn: Omit<FTPConnection, "id">) => {
       const next = [...ftpConnections, { ...conn, id: genId() }];
@@ -448,12 +753,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   return (
     <AppContext.Provider
       value={{
-        projects, activeProject, activeFile, messages, llmConfig,
-        ftpConnections, isLoading,
-        setActiveProject, setActiveFile, createProject, updateProject,
-        deleteProject, createFile, updateFile, deleteFile,
-        sendMessage, clearMessages, updateLLMConfig,
-        addFTPConnection, removeFTPConnection,
+        projects, activeProject, activeFile,
+        setActiveProject, setActiveFile,
+        createProject, updateProject, deleteProject,
+        createFile, updateFile, deleteFile,
+        chats, activeChat, activeChatId, messages, isLoading,
+        createChat, switchChat, renameChat, deleteChat,
+        sendMessage, clearMessages,
+        memories, addMemory, removeMemory, clearMemories,
+        llmConfig, updateLLMConfig,
+        mcpServers, addMCPServer, updateMCPServer, removeMCPServer,
+        ftpConnections, addFTPConnection, removeFTPConnection,
       }}
     >
       {children}

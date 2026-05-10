@@ -1,10 +1,13 @@
 import React, { useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -14,9 +17,77 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useColors } from "@/hooks/useColors";
-import { useApp, type Message } from "@/context/AppContext";
+import { useApp, type Message, type Chat } from "@/context/AppContext";
 import { useModel } from "@/context/ModelContext";
 import { MessageBubble } from "@/components/MessageBubble";
+
+// ── Skills ──────────────────────────────────────────────────────────────────
+const SKILLS = [
+  {
+    id: "debug",
+    label: "Debug",
+    icon: "alert-circle",
+    color: "#F85149",
+    instruction:
+      "Carefully analyze the code for bugs and errors. Identify the root cause, explain what's wrong clearly, then provide a corrected version with comments explaining the fix.",
+  },
+  {
+    id: "architect",
+    label: "Architect",
+    icon: "layers",
+    color: "#BC8CFF",
+    instruction:
+      "Think like a senior software architect. Design a scalable, maintainable solution using appropriate patterns and best practices. Include folder structure, key interfaces, and reasoning.",
+  },
+  {
+    id: "optimize",
+    label: "Optimize",
+    icon: "zap",
+    color: "#D29922",
+    instruction:
+      "Analyze this for performance bottlenecks and inefficiencies. Provide an optimized version with explanations of each improvement and its impact.",
+  },
+  {
+    id: "explain",
+    label: "Explain",
+    icon: "book-open",
+    color: "#58A6FF",
+    instruction:
+      "Explain this concept clearly step-by-step for a developer. Use simple language, concrete examples, and analogies. Avoid jargon unless necessary.",
+  },
+  {
+    id: "test",
+    label: "Write Tests",
+    icon: "check-circle",
+    color: "#3FB950",
+    instruction:
+      "Write comprehensive unit tests covering happy paths, edge cases, and error conditions. Use modern testing practices and add descriptive test names.",
+  },
+  {
+    id: "document",
+    label: "Document",
+    icon: "file-text",
+    color: "#79C0FF",
+    instruction:
+      "Write thorough documentation including JSDoc/docstrings for all functions, a usage guide with examples, and any important notes about behavior or edge cases.",
+  },
+  {
+    id: "review",
+    label: "Review",
+    icon: "eye",
+    color: "#FFA657",
+    instruction:
+      "Do a thorough code review. Check for bugs, security vulnerabilities, performance issues, and code quality. Provide specific, actionable suggestions with examples.",
+  },
+  {
+    id: "refactor",
+    label: "Refactor",
+    icon: "refresh-cw",
+    color: "#FF7B72",
+    instruction:
+      "Refactor this code for clarity, maintainability, and best practices. Keep behavior identical but improve structure, naming, and organization. Explain each change.",
+  },
+];
 
 const QUICK_PROMPTS = [
   "Build a simple todo app in HTML/CSS/JS",
@@ -26,23 +97,252 @@ const QUICK_PROMPTS = [
   "Write a Python web scraper",
 ];
 
+// ── Chat List Modal ──────────────────────────────────────────────────────────
+function ChatListModal({
+  visible,
+  onClose,
+}: {
+  visible: boolean;
+  onClose: () => void;
+}) {
+  const colors = useColors();
+  const insets = useSafeAreaInsets();
+  const { chats, activeChat, createChat, switchChat, renameChat, deleteChat } = useApp();
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [renameText, setRenameText] = useState("");
+
+  function startRename(chat: Chat) {
+    setRenaming(chat.id);
+    setRenameText(chat.name);
+  }
+
+  function confirmRename(id: string) {
+    if (renameText.trim()) renameChat(id, renameText.trim());
+    setRenaming(null);
+  }
+
+  return (
+    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+      <View style={[chatListStyles.container, { backgroundColor: colors.background }]}>
+        <View style={[chatListStyles.header, { borderBottomColor: colors.border, paddingTop: insets.top + 8 }]}>
+          <Text style={[chatListStyles.title, { color: colors.foreground }]}>Chats</Text>
+          <View style={chatListStyles.headerBtns}>
+            <Pressable
+              onPress={() => {
+                createChat();
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                onClose();
+              }}
+              style={[chatListStyles.newBtn, { backgroundColor: colors.primary }]}
+            >
+              <Feather name="plus" size={14} color={colors.primaryForeground} />
+              <Text style={[chatListStyles.newBtnText, { color: colors.primaryForeground }]}>New Chat</Text>
+            </Pressable>
+            <Pressable onPress={onClose} hitSlop={10}>
+              <Feather name="x" size={20} color={colors.mutedForeground} />
+            </Pressable>
+          </View>
+        </View>
+        <FlatList
+          data={chats}
+          keyExtractor={(c) => c.id}
+          contentContainerStyle={{ padding: 14, gap: 8 }}
+          renderItem={({ item }) => (
+            <View
+              style={[
+                chatListStyles.chatItem,
+                {
+                  backgroundColor: item.id === activeChat?.id ? colors.primary + "15" : colors.card,
+                  borderColor: item.id === activeChat?.id ? colors.primary + "40" : colors.border,
+                },
+              ]}
+            >
+              {renaming === item.id ? (
+                <View style={chatListStyles.renameRow}>
+                  <TextInput
+                    style={[chatListStyles.renameInput, { color: colors.foreground, borderColor: colors.border, backgroundColor: colors.input }]}
+                    value={renameText}
+                    onChangeText={setRenameText}
+                    autoFocus
+                    onSubmitEditing={() => confirmRename(item.id)}
+                  />
+                  <Pressable onPress={() => confirmRename(item.id)} hitSlop={8}>
+                    <Feather name="check" size={16} color={colors.success} />
+                  </Pressable>
+                  <Pressable onPress={() => setRenaming(null)} hitSlop={8}>
+                    <Feather name="x" size={16} color={colors.mutedForeground} />
+                  </Pressable>
+                </View>
+              ) : (
+                <Pressable
+                  style={chatListStyles.chatMain}
+                  onPress={() => {
+                    switchChat(item.id);
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                    onClose();
+                  }}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={[chatListStyles.chatName, { color: colors.foreground }]} numberOfLines={1}>
+                      {item.name}
+                    </Text>
+                    <Text style={[chatListStyles.chatMeta, { color: colors.mutedForeground }]}>
+                      {item.messages.length} messages
+                    </Text>
+                  </View>
+                  <View style={chatListStyles.chatActions}>
+                    <Pressable onPress={() => startRename(item)} hitSlop={8}>
+                      <Feather name="edit-2" size={14} color={colors.mutedForeground} />
+                    </Pressable>
+                    <Pressable
+                      onPress={() => {
+                        Alert.alert("Delete Chat", `Delete "${item.name}"?`, [
+                          { text: "Cancel", style: "cancel" },
+                          {
+                            text: "Delete",
+                            style: "destructive",
+                            onPress: () => {
+                              deleteChat(item.id);
+                              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                              if (item.id === activeChat?.id) onClose();
+                            },
+                          },
+                        ]);
+                      }}
+                      hitSlop={8}
+                    >
+                      <Feather name="trash-2" size={14} color={colors.destructive} />
+                    </Pressable>
+                  </View>
+                </Pressable>
+              )}
+            </View>
+          )}
+        />
+      </View>
+    </Modal>
+  );
+}
+
+// ── Memory Modal ─────────────────────────────────────────────────────────────
+function MemoryModal({
+  visible,
+  onClose,
+}: {
+  visible: boolean;
+  onClose: () => void;
+}) {
+  const colors = useColors();
+  const insets = useSafeAreaInsets();
+  const { memories, addMemory, removeMemory, clearMemories } = useApp();
+  const [newMemory, setNewMemory] = useState("");
+
+  function handleAdd() {
+    if (!newMemory.trim()) return;
+    addMemory(newMemory.trim());
+    setNewMemory("");
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+  }
+
+  return (
+    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+      <View style={[memoryStyles.container, { backgroundColor: colors.background }]}>
+        <View style={[memoryStyles.header, { borderBottomColor: colors.border, paddingTop: insets.top + 8 }]}>
+          <View>
+            <Text style={[memoryStyles.title, { color: colors.foreground }]}>Memory</Text>
+            <Text style={[memoryStyles.subtitle, { color: colors.mutedForeground }]}>
+              Facts injected into every conversation
+            </Text>
+          </View>
+          <View style={memoryStyles.headerBtns}>
+            {memories.length > 0 && (
+              <Pressable
+                onPress={() =>
+                  Alert.alert("Clear All", "Delete all memories?", [
+                    { text: "Cancel", style: "cancel" },
+                    { text: "Clear All", style: "destructive", onPress: clearMemories },
+                  ])
+                }
+                hitSlop={8}
+              >
+                <Feather name="trash-2" size={16} color={colors.destructive} />
+              </Pressable>
+            )}
+            <Pressable onPress={onClose} hitSlop={10}>
+              <Feather name="x" size={20} color={colors.mutedForeground} />
+            </Pressable>
+          </View>
+        </View>
+
+        <View style={[memoryStyles.addRow, { borderBottomColor: colors.border }]}>
+          <TextInput
+            style={[memoryStyles.addInput, { backgroundColor: colors.card, borderColor: colors.border, color: colors.foreground }]}
+            value={newMemory}
+            onChangeText={setNewMemory}
+            placeholder="e.g. I prefer TypeScript over JavaScript"
+            placeholderTextColor={colors.mutedForeground}
+            onSubmitEditing={handleAdd}
+            returnKeyType="done"
+          />
+          <Pressable
+            onPress={handleAdd}
+            disabled={!newMemory.trim()}
+            style={[memoryStyles.addBtn, { backgroundColor: newMemory.trim() ? colors.primary : colors.secondary }]}
+          >
+            <Feather name="plus" size={16} color={newMemory.trim() ? colors.primaryForeground : colors.mutedForeground} />
+          </Pressable>
+        </View>
+
+        <FlatList
+          data={memories}
+          keyExtractor={(m) => m.id}
+          contentContainerStyle={{ padding: 14, gap: 8 }}
+          renderItem={({ item }) => (
+            <View style={[memoryStyles.memoryItem, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <Feather name="bookmark" size={13} color={colors.primary} style={{ marginTop: 1 }} />
+              <Text style={[memoryStyles.memoryText, { color: colors.foreground }]} numberOfLines={3}>
+                {item.text}
+              </Text>
+              <Pressable onPress={() => removeMemory(item.id)} hitSlop={8}>
+                <Feather name="x" size={15} color={colors.mutedForeground} />
+              </Pressable>
+            </View>
+          )}
+          ListEmptyComponent={
+            <View style={memoryStyles.empty}>
+              <Feather name="bookmark" size={32} color={colors.mutedForeground} />
+              <Text style={[memoryStyles.emptyTitle, { color: colors.foreground }]}>No memories yet</Text>
+              <Text style={[memoryStyles.emptyText, { color: colors.mutedForeground }]}>
+                Add facts about yourself or your preferences and the AI will always know them.{"\n\n"}
+                Examples:{"\n"}• "I prefer React Native over Flutter"{"\n"}• "My backend is Node.js with PostgreSQL"{"\n"}• "I'm building an e-commerce app"
+              </Text>
+            </View>
+          }
+        />
+      </View>
+    </Modal>
+  );
+}
+
+// ── Main Chat Screen ─────────────────────────────────────────────────────────
 export default function ChatScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { messages, sendMessage, clearMessages, isLoading, llmConfig } = useApp();
+  const { messages, sendMessage, clearMessages, isLoading, llmConfig, activeChat, createChat, memories } = useApp();
   const { loadedModel, runInference, isExpoGo } = useModel();
+
   const [input, setInput] = useState("");
   const [streamingText, setStreamingText] = useState("");
+  const [selectedSkill, setSelectedSkill] = useState<string | null>(null);
+  const [showChatList, setShowChatList] = useState(false);
+  const [showMemory, setShowMemory] = useState(false);
   const listRef = useRef<FlatList<Message>>(null);
 
   const bottomPad = insets.bottom + 12;
 
-  // Status line in header
   const statusLabel = (() => {
     if (llmConfig.mode === "cloud") {
-      return llmConfig.cloudApiKey
-        ? `Cloud · ${llmConfig.cloudModel}`
-        : "Cloud — add API key in Settings";
+      return llmConfig.cloudApiKey ? `Cloud · ${llmConfig.cloudModel}` : "Cloud — add API key in Settings";
     }
     if (loadedModel) return `On-device · ${loadedModel.name}`;
     return "No model loaded — go to Models tab";
@@ -60,41 +360,81 @@ export default function ChatScreen() {
     setStreamingText("");
     await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
 
+    const skill = SKILLS.find((s) => s.id === selectedSkill);
     const needsLocalInference = llmConfig.mode === "local" && loadedModel;
+
     await sendMessage(text, {
-      onToken: needsLocalInference
-        ? (token) => setStreamingText((s) => s + token)
-        : undefined,
+      onToken: needsLocalInference ? (token) => setStreamingText((s) => s + token) : undefined,
       runInference: needsLocalInference ? runInference : undefined,
       loadedModelName: loadedModel?.name,
+      skillInstruction: skill?.instruction,
     });
     setStreamingText("");
+    setSelectedSkill(null);
   }
 
   const reversed = [...messages].reverse();
+  const activeSkill = SKILLS.find((s) => s.id === selectedSkill);
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       {/* Header */}
       <View style={[styles.header, { borderBottomColor: colors.border, paddingTop: insets.top + 12 }]}>
-        <View style={{ flex: 1 }}>
-          <Text style={[styles.headerTitle, { color: colors.foreground }]}>WorkshopAI</Text>
-          <View style={styles.statusRow}>
-            <View style={[styles.statusDot, { backgroundColor: statusColor }]} />
-            <Text style={[styles.statusText, { color: colors.mutedForeground }]} numberOfLines={1}>
-              {statusLabel}
-            </Text>
-          </View>
-        </View>
         <Pressable
-          onPress={async () => {
-            await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-            clearMessages();
-          }}
-          hitSlop={12}
+          style={styles.chatTitleBtn}
+          onPress={() => setShowChatList(true)}
         >
-          <Feather name="trash-2" size={18} color={colors.mutedForeground} />
+          <Text style={[styles.headerTitle, { color: colors.foreground }]} numberOfLines={1}>
+            {activeChat?.name ?? "WorkshopAI"}
+          </Text>
+          <Feather name="chevron-down" size={14} color={colors.mutedForeground} />
         </Pressable>
+
+        <View style={styles.headerActions}>
+          {/* Memory button */}
+          <Pressable
+            onPress={() => setShowMemory(true)}
+            style={[styles.headerBtn, memories.length > 0 && { backgroundColor: colors.primary + "15", borderColor: colors.primary + "30" }]}
+            hitSlop={8}
+          >
+            <Feather name="bookmark" size={16} color={memories.length > 0 ? colors.primary : colors.mutedForeground} />
+            {memories.length > 0 && (
+              <View style={[styles.memoryBadge, { backgroundColor: colors.primary }]}>
+                <Text style={[styles.memoryBadgeText, { color: colors.primaryForeground }]}>{memories.length}</Text>
+              </View>
+            )}
+          </Pressable>
+
+          {/* New chat */}
+          <Pressable
+            onPress={() => {
+              createChat();
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            }}
+            hitSlop={8}
+          >
+            <Feather name="plus-square" size={18} color={colors.mutedForeground} />
+          </Pressable>
+
+          {/* Clear */}
+          <Pressable
+            onPress={async () => {
+              await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+              clearMessages();
+            }}
+            hitSlop={12}
+          >
+            <Feather name="trash-2" size={18} color={colors.mutedForeground} />
+          </Pressable>
+        </View>
+      </View>
+
+      {/* Status */}
+      <View style={[styles.statusBar, { borderBottomColor: colors.border }]}>
+        <View style={[styles.statusDot, { backgroundColor: statusColor }]} />
+        <Text style={[styles.statusText, { color: colors.mutedForeground }]} numberOfLines={1}>
+          {statusLabel}
+        </Text>
       </View>
 
       <KeyboardAvoidingView
@@ -102,6 +442,7 @@ export default function ChatScreen() {
         behavior={Platform.OS === "ios" ? "padding" : "height"}
         keyboardVerticalOffset={0}
       >
+        {/* Message list */}
         <FlatList
           ref={listRef}
           data={reversed}
@@ -117,14 +458,14 @@ export default function ChatScreen() {
               <View style={styles.typingRow}>
                 <View style={[styles.typingBubble, { backgroundColor: colors.card, borderColor: colors.border }]}>
                   {streamingText ? (
-                    <Text style={[styles.streamingText, { color: colors.foreground }]} numberOfLines={3}>
+                    <Text style={[styles.streamingText, { color: colors.foreground }]} numberOfLines={4}>
                       {streamingText}
                     </Text>
                   ) : (
                     <>
                       <ActivityIndicator size="small" color={colors.primary} />
                       <Text style={[styles.typingText, { color: colors.mutedForeground }]}>
-                        {loadedModel && llmConfig.mode === "local" ? `${loadedModel.name} thinking...` : "Thinking..."}
+                        {loadedModel && llmConfig.mode === "local" ? `${loadedModel.name} thinking…` : "Thinking…"}
                       </Text>
                     </>
                   )}
@@ -165,16 +506,63 @@ export default function ChatScreen() {
           }
         />
 
+        {/* Skill chips */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={[styles.skillBar, { borderTopColor: colors.border }]}
+          contentContainerStyle={{ paddingHorizontal: 12, gap: 6 }}
+        >
+          {SKILLS.map((skill) => {
+            const active = selectedSkill === skill.id;
+            return (
+              <Pressable
+                key={skill.id}
+                onPress={() => {
+                  setSelectedSkill(active ? null : skill.id);
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                }}
+                style={[
+                  styles.skillChip,
+                  {
+                    backgroundColor: active ? skill.color + "25" : colors.secondary,
+                    borderColor: active ? skill.color : colors.border,
+                  },
+                ]}
+              >
+                <Feather name={skill.icon as any} size={12} color={active ? skill.color : colors.mutedForeground} />
+                <Text style={[styles.skillChipText, { color: active ? skill.color : colors.mutedForeground }]}>
+                  {skill.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+
+        {/* Active skill banner */}
+        {activeSkill && (
+          <View style={[styles.skillBanner, { backgroundColor: activeSkill.color + "15", borderColor: activeSkill.color + "30" }]}>
+            <Feather name={activeSkill.icon as any} size={12} color={activeSkill.color} />
+            <Text style={[styles.skillBannerText, { color: activeSkill.color }]} numberOfLines={1}>
+              {activeSkill.label} mode active
+            </Text>
+            <Pressable onPress={() => setSelectedSkill(null)} hitSlop={8}>
+              <Feather name="x" size={13} color={activeSkill.color} />
+            </Pressable>
+          </View>
+        )}
+
+        {/* Input */}
         <View
           style={[
             styles.inputContainer,
             { backgroundColor: colors.background, borderTopColor: colors.border, paddingBottom: bottomPad },
           ]}
         >
-          <View style={[styles.inputRow, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <View style={[styles.inputRow, { backgroundColor: colors.card, borderColor: activeSkill ? activeSkill.color + "60" : colors.border }]}>
             <TextInput
               style={[styles.input, { color: colors.foreground }]}
-              placeholder="Ask WorkshopAI anything..."
+              placeholder="Ask WorkshopAI anything…"
               placeholderTextColor={colors.mutedForeground}
               value={input}
               onChangeText={setInput}
@@ -202,11 +590,15 @@ export default function ChatScreen() {
           </View>
         </View>
       </KeyboardAvoidingView>
+
+      <ChatListModal visible={showChatList} onClose={() => setShowChatList(false)} />
+      <MemoryModal visible={showMemory} onClose={() => setShowMemory(false)} />
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+// ── Chat List Styles ─────────────────────────────────────────────────────────
+const chatListStyles = StyleSheet.create({
   container: { flex: 1 },
   header: {
     flexDirection: "row",
@@ -216,10 +608,91 @@ const styles = StyleSheet.create({
     paddingBottom: 12,
     borderBottomWidth: 1,
   },
-  headerTitle: { fontSize: 17, fontWeight: "600", marginBottom: 2 },
-  statusRow: { flexDirection: "row", alignItems: "center", gap: 5 },
+  title: { fontSize: 20, fontWeight: "700" },
+  headerBtns: { flexDirection: "row", alignItems: "center", gap: 12 },
+  newBtn: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 8 },
+  newBtnText: { fontSize: 13, fontWeight: "600" },
+  chatItem: { borderRadius: 12, borderWidth: 1, overflow: "hidden" },
+  chatMain: { flexDirection: "row", alignItems: "center", padding: 14, gap: 10 },
+  chatName: { fontSize: 15, fontWeight: "500", marginBottom: 2 },
+  chatMeta: { fontSize: 12 },
+  chatActions: { flexDirection: "row", gap: 12 },
+  renameRow: { flexDirection: "row", alignItems: "center", gap: 8, padding: 10 },
+  renameInput: { flex: 1, borderWidth: 1, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 7, fontSize: 14 },
+});
+
+// ── Memory Styles ─────────────────────────────────────────────────────────────
+const memoryStyles = StyleSheet.create({
+  container: { flex: 1 },
+  header: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+    paddingHorizontal: 16,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+  },
+  title: { fontSize: 20, fontWeight: "700" },
+  subtitle: { fontSize: 12, marginTop: 2 },
+  headerBtns: { flexDirection: "row", alignItems: "center", gap: 16 },
+  addRow: {
+    flexDirection: "row",
+    gap: 8,
+    padding: 14,
+    borderBottomWidth: 1,
+  },
+  addInput: {
+    flex: 1,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+  },
+  addBtn: { width: 42, alignItems: "center", justifyContent: "center", borderRadius: 10 },
+  memoryItem: { flexDirection: "row", alignItems: "flex-start", gap: 10, padding: 12, borderRadius: 10, borderWidth: 1 },
+  memoryText: { flex: 1, fontSize: 14, lineHeight: 20 },
+  empty: { paddingTop: 40, paddingHorizontal: 24, alignItems: "center", gap: 12 },
+  emptyTitle: { fontSize: 17, fontWeight: "600" },
+  emptyText: { fontSize: 13, lineHeight: 20, textAlign: "center" },
+});
+
+// ── Chat Screen Styles ────────────────────────────────────────────────────────
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  header: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingHorizontal: 16,
+    paddingBottom: 10,
+    borderBottomWidth: 1,
+  },
+  chatTitleBtn: { flexDirection: "row", alignItems: "center", gap: 5, flex: 1, marginRight: 10 },
+  headerTitle: { fontSize: 16, fontWeight: "600" },
+  headerActions: { flexDirection: "row", alignItems: "center", gap: 14 },
+  headerBtn: { borderRadius: 8, borderWidth: 1, borderColor: "transparent", padding: 4, position: "relative" },
+  memoryBadge: {
+    position: "absolute",
+    top: -3,
+    right: -3,
+    width: 15,
+    height: 15,
+    borderRadius: 8,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  memoryBadgeText: { fontSize: 9, fontWeight: "700" },
+  statusBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 16,
+    paddingVertical: 6,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
   statusDot: { width: 6, height: 6, borderRadius: 3 },
-  statusText: { fontSize: 12 },
+  statusText: { fontSize: 11, flex: 1 },
   typingRow: { alignItems: "flex-start", paddingHorizontal: 12, marginBottom: 8 },
   typingBubble: {
     flexDirection: "row",
@@ -233,15 +706,11 @@ const styles = StyleSheet.create({
   },
   typingText: { fontSize: 13 },
   streamingText: { fontSize: 13, lineHeight: 18, maxWidth: 260 },
-  emptyContainer: { alignItems: "center", paddingHorizontal: 24, paddingTop: 60 },
+  emptyContainer: { alignItems: "center", paddingHorizontal: 24, paddingTop: 50 },
   logoBox: {
-    width: 64,
-    height: 64,
-    borderRadius: 16,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1,
-    marginBottom: 16,
+    width: 64, height: 64, borderRadius: 16,
+    alignItems: "center", justifyContent: "center",
+    borderWidth: 1, marginBottom: 16,
   },
   logoText: { fontSize: 32, fontWeight: "700" },
   emptyTitle: { fontSize: 20, fontWeight: "700", marginBottom: 8 },
@@ -249,6 +718,26 @@ const styles = StyleSheet.create({
   quickGrid: { width: "100%", gap: 8 },
   quickBtn: { padding: 12, borderRadius: 10, borderWidth: 1 },
   quickText: { fontSize: 13 },
+  skillBar: { borderTopWidth: StyleSheet.hairlineWidth, paddingVertical: 8, flexShrink: 0 },
+  skillChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 20,
+    borderWidth: 1,
+  },
+  skillChipText: { fontSize: 12, fontWeight: "500" },
+  skillBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderTopWidth: 1,
+  },
+  skillBannerText: { flex: 1, fontSize: 12, fontWeight: "500" },
   inputContainer: { borderTopWidth: 1, paddingHorizontal: 12, paddingTop: 10 },
   inputRow: {
     flexDirection: "row",
@@ -261,11 +750,7 @@ const styles = StyleSheet.create({
   },
   input: { flex: 1, fontSize: 15, maxHeight: 120, lineHeight: 20 },
   sendBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: "center",
-    justifyContent: "center",
-    flexShrink: 0,
+    width: 32, height: 32, borderRadius: 16,
+    alignItems: "center", justifyContent: "center", flexShrink: 0,
   },
 });
