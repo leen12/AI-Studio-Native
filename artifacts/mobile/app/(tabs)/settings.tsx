@@ -15,24 +15,92 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useColors } from "@/hooks/useColors";
-import { useApp, SYSTEM_PROMPT_TEMPLATES, type MCPServer } from "@/context/AppContext";
+import { useApp, SYSTEM_PROMPT_TEMPLATES, BUILTIN_SUBAGENTS, type MCPServer } from "@/context/AppContext";
 import { useModel } from "@/context/ModelContext";
+import { SKILLS } from "@/constants/skills";
 
 const CLOUD_PROVIDERS = [
   { id: "groq", label: "Groq", icon: "zap", note: "Free tier · fast LLaMA", url: "https://console.groq.com" },
   { id: "openai", label: "OpenAI", icon: "cpu", note: "GPT-4o-mini", url: "https://platform.openai.com/api-keys" },
-  { id: "custom", label: "Custom", icon: "settings", note: "Any OpenAI-compatible API", url: null },
+  { id: "custom", label: "Custom", icon: "settings", note: "Any OpenAI-compatible", url: null },
 ] as const;
 
+const MCP_PRESETS = [
+  {
+    name: "Filesystem",
+    cmd: "npx -y @modelcontextprotocol/server-filesystem /home/user/projects",
+    description: "Read, write, and list files on the local filesystem",
+    icon: "folder",
+    color: "#D29922",
+  },
+  {
+    name: "GitHub",
+    cmd: "npx -y @modelcontextprotocol/server-github",
+    description: "Search repos, read files, create issues and PRs",
+    icon: "github",
+    color: "#58A6FF",
+  },
+  {
+    name: "Brave Search",
+    cmd: "npx -y @modelcontextprotocol/server-brave-search",
+    description: "Real-time web search via Brave Search API",
+    icon: "search",
+    color: "#FFA657",
+  },
+  {
+    name: "SQLite",
+    cmd: "npx -y @modelcontextprotocol/server-sqlite ./data.db",
+    description: "Query and modify a local SQLite database",
+    icon: "database",
+    color: "#3FB950",
+  },
+  {
+    name: "Fetch / Web",
+    cmd: "npx -y @modelcontextprotocol/server-fetch",
+    description: "Fetch any URL and extract text or HTML content",
+    icon: "globe",
+    color: "#79C0FF",
+  },
+  {
+    name: "Memory Store",
+    cmd: "npx -y @modelcontextprotocol/server-memory",
+    description: "Persistent key-value memory across conversations",
+    icon: "bookmark",
+    color: "#BC8CFF",
+  },
+  {
+    name: "PostgreSQL",
+    cmd: "npx -y @modelcontextprotocol/server-postgres postgresql://localhost/mydb",
+    description: "Run SQL queries against a PostgreSQL database",
+    icon: "database",
+    color: "#79C0FF",
+  },
+  {
+    name: "Puppeteer",
+    cmd: "npx -y @modelcontextprotocol/server-puppeteer",
+    description: "Browser automation — screenshots, scraping, form fills",
+    icon: "monitor",
+    color: "#FF7B72",
+  },
+  {
+    name: "Everything (File Search)",
+    cmd: "npx -y @modelcontextprotocol/server-everything",
+    description: "Instant file search across the whole system (Windows)",
+    icon: "search",
+    color: "#F85149",
+  },
+  {
+    name: "Sequential Thinking",
+    cmd: "npx -y @modelcontextprotocol/server-sequential-thinking",
+    description: "Break complex problems into step-by-step reasoning chains",
+    icon: "cpu",
+    color: "#BC8CFF",
+  },
+];
+
 // ── MCP Server Modal ──────────────────────────────────────────────────────────
-function MCPServerModal({
-  visible,
-  onClose,
-  existing,
-}: {
-  visible: boolean;
-  onClose: () => void;
-  existing?: MCPServer;
+function MCPServerModal({ visible, onClose, existing }: {
+  visible: boolean; onClose: () => void; existing?: MCPServer;
 }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
@@ -63,17 +131,18 @@ function MCPServerModal({
             <Feather name="x" size={20} color={colors.mutedForeground} />
           </Pressable>
         </View>
-        <ScrollView contentContainerStyle={{ padding: 16, gap: 16 }}>
+        <ScrollView contentContainerStyle={{ padding: 16, gap: 14 }}>
           <View style={[mcpStyles.infoBox, { backgroundColor: colors.primary + "10", borderColor: colors.primary + "30" }]}>
             <Feather name="info" size={13} color={colors.primary} />
             <Text style={[mcpStyles.infoText, { color: colors.mutedForeground }]}>
-              MCP (Model Context Protocol) servers extend AI capabilities with tools like file access, web search, databases, and APIs. Configuration is saved and will be used when MCP support is active.
+              MCP servers extend the AI with tools: file access, web search, databases, browser automation, and more.
+              Tap a preset below to auto-fill.
             </Text>
           </View>
 
           {[
             { label: "Server Name", value: name, set: setName, placeholder: "e.g. Filesystem, GitHub, Brave Search" },
-            { label: "Server URL / Command", value: url, set: setUrl, placeholder: "e.g. http://localhost:3001 or npx @modelcontextprotocol/server-github" },
+            { label: "Command or URL", value: url, set: setUrl, placeholder: "npx @modelcontextprotocol/server-..." },
             { label: "Description (optional)", value: description, set: setDescription, placeholder: "What this server provides" },
           ].map((f) => (
             <View key={f.label} style={mcpStyles.fieldGroup}>
@@ -93,35 +162,30 @@ function MCPServerModal({
           <Pressable
             onPress={handleSave}
             disabled={!name.trim() || !url.trim()}
-            style={[
-              mcpStyles.saveBtn,
-              { backgroundColor: name.trim() && url.trim() ? colors.primary : colors.secondary },
-            ]}
+            style={[mcpStyles.saveBtn, { backgroundColor: name.trim() && url.trim() ? colors.primary : colors.secondary }]}
           >
             <Text style={[mcpStyles.saveBtnText, { color: name.trim() && url.trim() ? colors.primaryForeground : colors.mutedForeground }]}>
               {existing ? "Save Changes" : "Add Server"}
             </Text>
           </Pressable>
 
-          <View style={[mcpStyles.examplesBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
-            <Text style={[mcpStyles.examplesTitle, { color: colors.foreground }]}>Popular MCP Servers</Text>
-            {[
-              { name: "Filesystem", cmd: "npx @modelcontextprotocol/server-filesystem /path" },
-              { name: "GitHub", cmd: "npx @modelcontextprotocol/server-github" },
-              { name: "Brave Search", cmd: "npx @modelcontextprotocol/server-brave-search" },
-              { name: "SQLite", cmd: "npx @modelcontextprotocol/server-sqlite db.sqlite" },
-              { name: "Fetch (Web)", cmd: "npx @modelcontextprotocol/server-fetch" },
-            ].map((ex) => (
-              <Pressable
-                key={ex.name}
-                onPress={() => { setName(ex.name); setUrl(ex.cmd); }}
-                style={[mcpStyles.exampleItem, { borderTopColor: colors.border }]}
-              >
-                <Text style={[mcpStyles.exampleName, { color: colors.primary }]}>{ex.name}</Text>
-                <Text style={[mcpStyles.exampleCmd, { color: colors.mutedForeground }]} numberOfLines={1}>{ex.cmd}</Text>
-              </Pressable>
-            ))}
-          </View>
+          <Text style={[mcpStyles.presetsTitle, { color: colors.foreground }]}>Presets — tap to auto-fill</Text>
+          {MCP_PRESETS.map((ex) => (
+            <Pressable
+              key={ex.name}
+              onPress={() => { setName(ex.name); setUrl(ex.cmd); setDescription(ex.description); }}
+              style={[mcpStyles.presetItem, { backgroundColor: colors.card, borderColor: colors.border }]}
+            >
+              <View style={[mcpStyles.presetIcon, { backgroundColor: ex.color + "20" }]}>
+                <Feather name={ex.icon as any} size={14} color={ex.color} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[mcpStyles.presetName, { color: colors.foreground }]}>{ex.name}</Text>
+                <Text style={[mcpStyles.presetDesc, { color: colors.mutedForeground }]} numberOfLines={1}>{ex.description}</Text>
+              </View>
+              <Feather name="chevron-right" size={14} color={colors.mutedForeground} />
+            </Pressable>
+          ))}
         </ScrollView>
       </View>
     </Modal>
@@ -132,7 +196,12 @@ function MCPServerModal({
 export default function SettingsScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { llmConfig, updateLLMConfig, mcpServers, removeMCPServer, updateMCPServer, memories, removeMemory, clearMemories } = useApp();
+  const {
+    llmConfig, updateLLMConfig,
+    mcpServers, removeMCPServer, updateMCPServer,
+    memories, removeMemory, clearMemories,
+    activeSubagentId, setActiveSubagentId,
+  } = useApp();
   const { loadedModel, downloadedModels, isExpoGo } = useModel();
   const [expanded, setExpanded] = useState<string | null>("mode");
   const [showApiKey, setShowApiKey] = useState(false);
@@ -140,9 +209,7 @@ export default function SettingsScreen() {
   const [editingMCP, setEditingMCP] = useState<MCPServer | undefined>(undefined);
   const [showTemplates, setShowTemplates] = useState(false);
 
-  function toggle(id: string) {
-    setExpanded((p) => (p === id ? null : id));
-  }
+  function toggle(id: string) { setExpanded((p) => (p === id ? null : id)); }
 
   function Section({ id, title, icon, badge, children }: {
     id: string; title: string; icon: string; badge?: number; children: React.ReactNode;
@@ -150,10 +217,7 @@ export default function SettingsScreen() {
     const open = expanded === id;
     return (
       <View style={[styles.section, { backgroundColor: colors.card, borderColor: colors.border }]}>
-        <Pressable
-          onPress={() => toggle(id)}
-          style={[styles.sectionHeader, open && { borderBottomColor: colors.border, borderBottomWidth: 1 }]}
-        >
+        <Pressable onPress={() => toggle(id)} style={[styles.sectionHeader, open && { borderBottomColor: colors.border, borderBottomWidth: 1 }]}>
           <View style={styles.sectionLeft}>
             <Feather name={icon as any} size={16} color={colors.primary} />
             <Text style={[styles.sectionTitle, { color: colors.foreground }]}>{title}</Text>
@@ -179,12 +243,7 @@ export default function SettingsScreen() {
         <Text style={[styles.fieldLabel, { color: colors.mutedForeground }]}>{label}</Text>
         <View>
           <TextInput
-            style={[
-              styles.fieldInput,
-              { backgroundColor: colors.input, borderColor: colors.border, color: colors.foreground },
-              multiline && { height: 100, textAlignVertical: "top" },
-              secure && { paddingRight: 42 },
-            ]}
+            style={[styles.fieldInput, { backgroundColor: colors.input, borderColor: colors.border, color: colors.foreground }, multiline && { height: 100, textAlignVertical: "top" }, secure && { paddingRight: 42 }]}
             value={value}
             onChangeText={onChange}
             placeholder={placeholder}
@@ -207,30 +266,21 @@ export default function SettingsScreen() {
   const activeProvider = CLOUD_PROVIDERS.find((p) => p.id === llmConfig.cloudProvider);
 
   return (
-    <ScrollView
-      style={[styles.container, { backgroundColor: colors.background }]}
-      contentContainerStyle={{ paddingBottom: insets.bottom + 30 }}
-      showsVerticalScrollIndicator={false}
-    >
+    <ScrollView style={[styles.container, { backgroundColor: colors.background }]} contentContainerStyle={{ paddingBottom: insets.bottom + 30 }} showsVerticalScrollIndicator={false}>
       <View style={[styles.header, { paddingTop: insets.top + 12, borderBottomColor: colors.border }]}>
         <Text style={[styles.headerTitle, { color: colors.foreground }]}>Settings</Text>
       </View>
 
       <View style={styles.content}>
-        {/* Mode toggle */}
+        {/* LLM Mode */}
         <View style={[styles.modeCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
           <Text style={[styles.modeLabel, { color: colors.mutedForeground }]}>LLM Mode</Text>
           <View style={styles.modeRow}>
             {(["local", "cloud"] as const).map((m) => (
-              <Pressable
-                key={m}
-                onPress={() => { updateLLMConfig({ mode: m }); Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); }}
-                style={[styles.modeBtn, { flex: 1, backgroundColor: llmConfig.mode === m ? colors.primary : colors.secondary, borderColor: llmConfig.mode === m ? colors.primary : colors.border }]}
-              >
+              <Pressable key={m} onPress={() => { updateLLMConfig({ mode: m }); Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); }}
+                style={[styles.modeBtn, { flex: 1, backgroundColor: llmConfig.mode === m ? colors.primary : colors.secondary, borderColor: llmConfig.mode === m ? colors.primary : colors.border }]}>
                 <Feather name={m === "local" ? "cpu" : "cloud"} size={14} color={llmConfig.mode === m ? colors.primaryForeground : colors.mutedForeground} />
-                <Text style={[styles.modeBtnText, { color: llmConfig.mode === m ? colors.primaryForeground : colors.mutedForeground }]}>
-                  {m === "local" ? "On-Device" : "Cloud LLM"}
-                </Text>
+                <Text style={[styles.modeBtnText, { color: llmConfig.mode === m ? colors.primaryForeground : colors.mutedForeground }]}>{m === "local" ? "On-Device" : "Cloud LLM"}</Text>
               </Pressable>
             ))}
           </View>
@@ -244,32 +294,27 @@ export default function SettingsScreen() {
           </View>
         </View>
 
-        {/* LOCAL section */}
+        {/* LOCAL */}
         {llmConfig.mode === "local" && (
           <Section id="local" title="On-Device Models" icon="cpu">
             <View style={[styles.infoBox, { backgroundColor: colors.primary + "10", borderColor: colors.primary + "30" }]}>
               <Feather name="info" size={13} color={colors.primary} />
               <Text style={[styles.infoText, { color: colors.mutedForeground }]}>
-                Manage models in the{" "}
-                <Text style={{ color: colors.primary, fontWeight: "600" }}>Models tab</Text>
-                . Loaded models are used automatically for all chat.
-                {isExpoGo ? "\n\nOn-device inference requires a compiled APK." : ""}
+                Manage models in the <Text style={{ color: colors.primary, fontWeight: "600" }}>Models tab</Text>. Loaded models are used automatically.
+                {isExpoGo ? "\n\nOn-device inference requires a compiled APK (EAS build)." : ""}
               </Text>
             </View>
           </Section>
         )}
 
-        {/* CLOUD section */}
+        {/* CLOUD */}
         {llmConfig.mode === "cloud" && (
           <Section id="cloud" title="Cloud LLM" icon="cloud">
             <Text style={[styles.fieldLabel, { color: colors.mutedForeground, marginBottom: 8 }]}>Provider</Text>
             <View style={styles.providerRow}>
               {CLOUD_PROVIDERS.map((p) => (
-                <Pressable
-                  key={p.id}
-                  onPress={() => { updateLLMConfig({ cloudProvider: p.id }); Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); }}
-                  style={[styles.providerBtn, { flex: 1, backgroundColor: llmConfig.cloudProvider === p.id ? colors.primary + "20" : colors.secondary, borderColor: llmConfig.cloudProvider === p.id ? colors.primary : colors.border }]}
-                >
+                <Pressable key={p.id} onPress={() => { updateLLMConfig({ cloudProvider: p.id }); Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); }}
+                  style={[styles.providerBtn, { flex: 1, backgroundColor: llmConfig.cloudProvider === p.id ? colors.primary + "20" : colors.secondary, borderColor: llmConfig.cloudProvider === p.id ? colors.primary : colors.border }]}>
                   <Feather name={p.icon as any} size={14} color={llmConfig.cloudProvider === p.id ? colors.primary : colors.mutedForeground} />
                   <Text style={[styles.providerLabel, { color: llmConfig.cloudProvider === p.id ? colors.primary : colors.foreground }]}>{p.label}</Text>
                   <Text style={[styles.providerNote, { color: colors.mutedForeground }]}>{p.note}</Text>
@@ -277,7 +322,8 @@ export default function SettingsScreen() {
               ))}
             </View>
             {activeProvider?.url && (
-              <Pressable onPress={() => activeProvider.url && Linking.openURL(activeProvider.url)} style={[styles.linkBtn, { backgroundColor: colors.primary + "10", borderColor: colors.primary + "30" }]}>
+              <Pressable onPress={() => activeProvider.url && Linking.openURL(activeProvider.url)}
+                style={[styles.linkBtn, { backgroundColor: colors.primary + "10", borderColor: colors.primary + "30" }]}>
                 <Feather name="external-link" size={13} color={colors.primary} />
                 <Text style={[styles.linkBtnText, { color: colors.primary }]}>Get a free {activeProvider.label} API key →</Text>
               </Pressable>
@@ -290,13 +336,54 @@ export default function SettingsScreen() {
           </Section>
         )}
 
+        {/* SUBAGENTS */}
+        <Section id="agents" title="Subagents" icon="users">
+          <View style={[styles.infoBox, { backgroundColor: colors.primary + "10", borderColor: colors.primary + "30" }]}>
+            <Feather name="info" size={13} color={colors.primary} />
+            <Text style={[styles.infoText, { color: colors.mutedForeground }]}>
+              Subagents are specialist AI personas with dedicated system prompts and curated skill sets. Switch between them in the Chat tab or tap one below.
+            </Text>
+          </View>
+          <View style={styles.agentGrid}>
+            {BUILTIN_SUBAGENTS.map((agent) => {
+              const isActive = agent.id === (activeSubagentId ?? "workshopai");
+              return (
+                <Pressable
+                  key={agent.id}
+                  onPress={() => {
+                    setActiveSubagentId(agent.id === "workshopai" ? null : agent.id);
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                  }}
+                  style={[styles.agentCard, {
+                    backgroundColor: isActive ? agent.color + "12" : colors.secondary,
+                    borderColor: isActive ? agent.color + "70" : colors.border,
+                  }]}
+                >
+                  <View style={[styles.agentIcon, { backgroundColor: agent.color + "20" }]}>
+                    <Feather name={agent.icon as any} size={16} color={agent.color} />
+                  </View>
+                  <Text style={[styles.agentName, { color: isActive ? agent.color : colors.foreground }]} numberOfLines={1}>
+                    {agent.name}
+                  </Text>
+                  <Text style={[styles.agentDesc, { color: colors.mutedForeground }]} numberOfLines={2}>
+                    {agent.description}
+                  </Text>
+                  {isActive && (
+                    <View style={[styles.agentActiveDot, { backgroundColor: agent.color }]} />
+                  )}
+                </Pressable>
+              );
+            })}
+          </View>
+          <Text style={[styles.agentHint, { color: colors.mutedForeground }]}>
+            Each agent has a specialized system prompt and a curated set of skill chips optimized for its role.
+          </Text>
+        </Section>
+
         {/* SYSTEM PROMPT */}
         <Section id="prompt" title="System Prompt" icon="terminal">
-          {/* Template picker */}
-          <Pressable
-            onPress={() => setShowTemplates(!showTemplates)}
-            style={[styles.templateToggle, { borderColor: colors.border, backgroundColor: colors.secondary }]}
-          >
+          <Pressable onPress={() => setShowTemplates(!showTemplates)}
+            style={[styles.templateToggle, { borderColor: colors.border, backgroundColor: colors.secondary }]}>
             <Feather name="layout" size={14} color={colors.primary} />
             <Text style={[styles.templateToggleText, { color: colors.primary }]}>Choose a preset template</Text>
             <Feather name={showTemplates ? "chevron-up" : "chevron-down"} size={14} color={colors.mutedForeground} />
@@ -307,18 +394,9 @@ export default function SettingsScreen() {
               {SYSTEM_PROMPT_TEMPLATES.map((t) => {
                 const active = llmConfig.systemPrompt === t.prompt;
                 return (
-                  <Pressable
-                    key={t.id}
-                    onPress={() => {
-                      updateLLMConfig({ systemPrompt: t.prompt });
-                      setShowTemplates(false);
-                      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-                    }}
-                    style={[
-                      styles.templateCard,
-                      { backgroundColor: active ? colors.primary + "15" : colors.secondary, borderColor: active ? colors.primary : colors.border },
-                    ]}
-                  >
+                  <Pressable key={t.id}
+                    onPress={() => { updateLLMConfig({ systemPrompt: t.prompt }); setShowTemplates(false); Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success); }}
+                    style={[styles.templateCard, { backgroundColor: active ? colors.primary + "15" : colors.secondary, borderColor: active ? colors.primary : colors.border }]}>
                     <Feather name={t.icon as any} size={14} color={active ? colors.primary : colors.mutedForeground} />
                     <Text style={[styles.templateLabel, { color: active ? colors.primary : colors.foreground }]}>{t.label}</Text>
                     {active && <Feather name="check" size={13} color={colors.primary} />}
@@ -328,16 +406,10 @@ export default function SettingsScreen() {
             </View>
           )}
 
-          <Field
-            label="Custom System Prompt"
-            value={llmConfig.systemPrompt}
-            onChange={(v) => updateLLMConfig({ systemPrompt: v })}
-            multiline
-          />
+          <Field label="Custom System Prompt" value={llmConfig.systemPrompt} onChange={(v) => updateLLMConfig({ systemPrompt: v })} multiline />
           <Pressable
             onPress={() => { updateLLMConfig({ systemPrompt: SYSTEM_PROMPT_TEMPLATES[0].prompt }); Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success); }}
-            style={[styles.resetBtn, { borderColor: colors.border }]}
-          >
+            style={[styles.resetBtn, { borderColor: colors.border }]}>
             <Feather name="rotate-ccw" size={13} color={colors.mutedForeground} />
             <Text style={[styles.resetText, { color: colors.mutedForeground }]}>Reset to default</Text>
           </Pressable>
@@ -348,7 +420,7 @@ export default function SettingsScreen() {
           <View style={[styles.infoBox, { backgroundColor: colors.primary + "10", borderColor: colors.primary + "30" }]}>
             <Feather name="info" size={13} color={colors.primary} />
             <Text style={[styles.infoText, { color: colors.mutedForeground }]}>
-              Memories are injected into every conversation so the AI always knows key facts about you and your project. Add them in the{" "}
+              Memories are injected into every conversation. Add them in the{" "}
               <Text style={{ color: colors.primary, fontWeight: "600" }}>Chat tab</Text>
               {" "}using the bookmark icon.
             </Text>
@@ -365,29 +437,26 @@ export default function SettingsScreen() {
                 </View>
               ))}
               <Pressable
-                onPress={() => Alert.alert("Clear All", "Delete all memories?", [
-                  { text: "Cancel", style: "cancel" },
-                  { text: "Clear All", style: "destructive", onPress: clearMemories },
-                ])}
-                style={[styles.resetBtn, { borderColor: colors.destructive + "60" }]}
-              >
+                onPress={() => Alert.alert("Clear All", "Delete all memories?", [{ text: "Cancel", style: "cancel" }, { text: "Clear All", style: "destructive", onPress: clearMemories }])}
+                style={[styles.resetBtn, { borderColor: colors.destructive + "60" }]}>
                 <Feather name="trash-2" size={13} color={colors.destructive} />
                 <Text style={[styles.resetText, { color: colors.destructive }]}>Clear all memories</Text>
               </Pressable>
             </View>
           ) : (
             <Text style={[styles.infoText, { color: colors.mutedForeground }]}>
-              No memories saved yet. Use the bookmark icon in the Chat tab to add facts about yourself.
+              No memories saved yet. Use the bookmark icon in the Chat tab.
             </Text>
           )}
         </Section>
 
         {/* MCP SERVERS */}
-        <Section id="mcp" title="MCP Servers" icon="server" badge={mcpServers.length}>
+        <Section id="mcp" title="MCP Servers" icon="server" badge={mcpServers.filter(s => s.enabled).length}>
           <View style={[styles.infoBox, { backgroundColor: colors.primary + "10", borderColor: colors.primary + "30" }]}>
             <Feather name="info" size={13} color={colors.primary} />
             <Text style={[styles.infoText, { color: colors.mutedForeground }]}>
-              Model Context Protocol servers give the AI access to tools: file systems, web search, databases, APIs, and more. Configure your servers here.
+              MCP servers extend the AI with tools: file systems, web search, databases, browser automation, and more.
+              {"\n"}10 prebuilt presets available when adding a server.
             </Text>
           </View>
 
@@ -398,45 +467,33 @@ export default function SettingsScreen() {
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.mcpName, { color: colors.foreground }]}>{server.name}</Text>
                   <Text style={[styles.mcpUrl, { color: colors.mutedForeground }]} numberOfLines={1}>{server.url}</Text>
-                  {server.description ? (
-                    <Text style={[styles.mcpDesc, { color: colors.mutedForeground }]} numberOfLines={1}>{server.description}</Text>
-                  ) : null}
+                  {server.description ? <Text style={[styles.mcpDesc, { color: colors.mutedForeground }]} numberOfLines={1}>{server.description}</Text> : null}
                 </View>
               </View>
               <View style={styles.mcpActions}>
-                <Switch
-                  value={server.enabled}
-                  onValueChange={(v) => updateMCPServer({ ...server, enabled: v })}
-                  trackColor={{ false: colors.border, true: colors.primary }}
-                  thumbColor={colors.primaryForeground}
-                  style={{ transform: [{ scale: 0.8 }] }}
-                />
+                <Switch value={server.enabled} onValueChange={(v) => updateMCPServer({ ...server, enabled: v })}
+                  trackColor={{ false: colors.border, true: colors.primary }} thumbColor={colors.primaryForeground}
+                  style={{ transform: [{ scale: 0.8 }] }} />
                 <Pressable onPress={() => { setEditingMCP(server); setShowMCPModal(true); }} hitSlop={8}>
                   <Feather name="edit-2" size={14} color={colors.mutedForeground} />
                 </Pressable>
                 <Pressable
-                  onPress={() => Alert.alert("Remove", `Remove "${server.name}"?`, [
-                    { text: "Cancel", style: "cancel" },
-                    { text: "Remove", style: "destructive", onPress: () => removeMCPServer(server.id) },
-                  ])}
-                  hitSlop={8}
-                >
+                  onPress={() => Alert.alert("Remove", `Remove "${server.name}"?`, [{ text: "Cancel", style: "cancel" }, { text: "Remove", style: "destructive", onPress: () => removeMCPServer(server.id) }])}
+                  hitSlop={8}>
                   <Feather name="trash-2" size={14} color={colors.destructive} />
                 </Pressable>
               </View>
             </View>
           ))}
 
-          <Pressable
-            onPress={() => { setEditingMCP(undefined); setShowMCPModal(true); }}
-            style={[styles.addMcpBtn, { borderColor: colors.primary + "50", backgroundColor: colors.primary + "10" }]}
-          >
+          <Pressable onPress={() => { setEditingMCP(undefined); setShowMCPModal(true); }}
+            style={[styles.addMcpBtn, { borderColor: colors.primary + "50", backgroundColor: colors.primary + "10" }]}>
             <Feather name="plus" size={14} color={colors.primary} />
             <Text style={[styles.addMcpText, { color: colors.primary }]}>Add MCP Server</Text>
           </Pressable>
         </Section>
 
-        {/* PARAMS */}
+        {/* MODEL PARAMS */}
         <Section id="params" title="Model Parameters" icon="sliders">
           <View style={styles.paramRow}>
             <Text style={[styles.paramLabel, { color: colors.mutedForeground }]}>Temperature</Text>
@@ -455,7 +512,7 @@ export default function SettingsScreen() {
             <Text style={[styles.paramValue, { color: colors.foreground }]}>{llmConfig.maxTokens}</Text>
           </View>
           <View style={styles.chipRow}>
-            {[512, 1024, 2048, 4096].map((n) => (
+            {[512, 1024, 2048, 4096, 8192].map((n) => (
               <Pressable key={n} onPress={() => updateLLMConfig({ maxTokens: n })}
                 style={[styles.chip, { backgroundColor: llmConfig.maxTokens === n ? colors.primary : colors.secondary, borderColor: llmConfig.maxTokens === n ? colors.primary : colors.border }]}>
                 <Text style={[styles.chipText, { color: llmConfig.maxTokens === n ? colors.primaryForeground : colors.mutedForeground }]}>{n}</Text>
@@ -468,11 +525,13 @@ export default function SettingsScreen() {
         <Section id="about" title="About" icon="info">
           {[
             ["App", "WorkshopAI Builder"],
-            ["Version", "1.1.0"],
+            ["Version", "1.2.0"],
             ["Framework", "React Native + Expo"],
             ["Inference", "llama.rn (llama.cpp)"],
             ["Cloud LLMs", "Groq, OpenAI, Custom"],
-            ["MCP Support", "Config ready"],
+            ["MCP Support", "10 presets ready"],
+            ["Subagents", `${BUILTIN_SUBAGENTS.length} built-in`],
+            ["Skills", `${SKILLS.length} skills`],
           ].map(([k, v]) => (
             <View key={k} style={[styles.aboutRow, { borderBottomColor: colors.border }]}>
               <Text style={[styles.aboutKey, { color: colors.mutedForeground }]}>{k}</Text>
@@ -502,11 +561,11 @@ const mcpStyles = StyleSheet.create({
   fieldInput: { borderWidth: 1, borderRadius: 10, padding: 11, fontSize: 13 },
   saveBtn: { padding: 14, borderRadius: 12, alignItems: "center" },
   saveBtnText: { fontSize: 15, fontWeight: "600" },
-  examplesBox: { borderRadius: 12, borderWidth: 1, overflow: "hidden" },
-  examplesTitle: { fontSize: 14, fontWeight: "600", padding: 12 },
-  exampleItem: { padding: 12, borderTopWidth: 1 },
-  exampleName: { fontSize: 13, fontWeight: "600", marginBottom: 2 },
-  exampleCmd: { fontSize: 11, fontFamily: "monospace" },
+  presetsTitle: { fontSize: 14, fontWeight: "600", marginTop: 4 },
+  presetItem: { flexDirection: "row", alignItems: "center", gap: 12, padding: 12, borderRadius: 10, borderWidth: 1 },
+  presetIcon: { width: 36, height: 36, borderRadius: 8, alignItems: "center", justifyContent: "center" },
+  presetName: { fontSize: 13, fontWeight: "600", marginBottom: 2 },
+  presetDesc: { fontSize: 11 },
 });
 
 const styles = StyleSheet.create({
@@ -541,6 +600,13 @@ const styles = StyleSheet.create({
   fieldLabel: { fontSize: 11, fontWeight: "500" },
   fieldInput: { borderWidth: 1, borderRadius: 10, padding: 11, fontSize: 13 },
   eyeBtn: { position: "absolute", right: 11, top: 0, bottom: 0, justifyContent: "center" },
+  agentGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  agentCard: { width: "47%", padding: 12, borderRadius: 12, borderWidth: 1, gap: 6, position: "relative" },
+  agentIcon: { width: 36, height: 36, borderRadius: 10, alignItems: "center", justifyContent: "center" },
+  agentName: { fontSize: 13, fontWeight: "700" },
+  agentDesc: { fontSize: 11, lineHeight: 15 },
+  agentActiveDot: { position: "absolute", top: 10, right: 10, width: 8, height: 8, borderRadius: 4 },
+  agentHint: { fontSize: 11, lineHeight: 16, textAlign: "center" },
   templateToggle: { flexDirection: "row", alignItems: "center", gap: 8, padding: 11, borderRadius: 10, borderWidth: 1 },
   templateToggleText: { flex: 1, fontSize: 13, fontWeight: "500" },
   templateGrid: { gap: 6, marginBottom: 4 },
